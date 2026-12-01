@@ -445,10 +445,12 @@ class ChartApp:
         return {"reference": reference_feed(feeds, asset, set(sources)), "composite": has_composite,
                 "consolidated": consolidated, "exchanges": exchanges}
 
-    def symbols(self) -> list[dict]:
+    def symbols(self, now: datetime | None = None) -> list[dict]:
         """One entry per ticker, with every feed that has data for it. One pass over the watchlist
         and the stored series (indexed by ticker): thousands of symbols, no scan of them per symbol;
-        each symbol's state without the per-symbol download plan (the Fetcher shows that)."""
+        each symbol's state without the per-symbol download plan (the Fetcher shows that), from
+        activity.symbol_states: what its rows say, not the Fetcher's whole rows. `now`: the moment
+        the states are of (the clock's by default)."""
         from collections import defaultdict
 
         from liminal_libs.composite import reference
@@ -466,11 +468,9 @@ class ChartApp:
             profiles = store.company_profiles()
             members = store.constituents("sp500", "S&P 500")
             futures = _futures_moves(store)  # each continuous future's exchange, type and front contract's move
-            now = datetime.now(timezone.utc).astimezone(activity.ET)
-            by_feed: dict[str, dict[str, dict]] = {}  # ticker -> feed -> its Fetcher row
-            for src in sorted({w["source"] for w in watch}):
-                for r in activity.symbol_rows(store, self.settings, src, now, detail=0):
-                    by_feed.setdefault(r["ticker"], {})[src] = r
+            now = (now or datetime.now(timezone.utc)).astimezone(activity.ET)
+            # ticker -> feed -> its row's state (one pass over every feed: activity.symbol_states)
+            by_feed = activity.symbol_states(store, self.settings, now, watch)
         names = mic_names(exchanges)
         # Futures contracts are stored only as parts of a continuous series (NQ1!): not symbols of their own.
         with self._symbols_lock:

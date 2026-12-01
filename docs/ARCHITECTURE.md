@@ -1332,6 +1332,28 @@ here. The library's test calls forward() with a stand-in connection.
 - Tests only: the charts' own code did not change, and the library's floor stays 1.109.0 (on a library before
   1.111.0, which answered that fetch with the login turned off, no stand-in is given and the new test is skipped).
 
+### The symbol list's states in one pass (0.2.16, 2026-11-30, provisional)
+
+- **`/api/symbols`** (gui/server.py `ChartApp.symbols`, gui/activity.py): 6.9 s for 9,454 symbols on seven feeds,
+  warm, 18.6 s cold, 12.8 s on the live app (2026-11-30), 5.4 s of it in building the Fetcher's whole rows
+  (`symbol_rows`, a feed at a time: 33,145 rows) of which the list reads five fields. It now reads them from
+  `activity.symbol_states`: one pass over every feed, in one `sessions.calendar_pass` (liminal-libs 1.112.0: the
+  same sessions worked out once, not once a symbol), the stored series, priority requests and pauses read once,
+  each row cut to what the list shows (`brief_status`: state, progress, last, expectedThrough, nextDue, from the
+  same `_status_facts` as `symbol_status`), no probes and no download plan, a symbol's first bar only where its
+  state rests on it (no backfill date yet, a future's contracts), and the newest bar in any feed from the feeds'
+  own edges (`newest_from_edges`: only a holder that does not watch the symbol is asked). The list is exactly what
+  it was, key for key. `symbols(now=)` takes the moment (the clock's by default).
+- **The Fetcher's rows** (`symbol_rows`) are as they were, faster: the same calendar pass, the floors and history
+  horizons once per asset class and exchange, the sync rule (`collector._due`) asked only of a row that is behind
+  (the only rows whose state rests on it), and no planner read when no row is planned.
+- Tests: tests/test_symbol_states.py (the list against the one built from the Fetcher's rows at eight moments around
+  Thanksgiving 2026 on a stand-in store of four feeds, futures, listings abroad, a crypto pair and currencies, every
+  state; each feed's brief rows against its Fetcher rows; the newest bar against newest_many, a holder that does not
+  watch the symbol included).
+- Made as 0.2.15 on liminal-libs 1.111.0 (#6, perf-symbols); the review's second pass landed its
+  0.2.15 and 1.111.0 first, so it is 0.2.16 on liminal-libs 1.112.0 (2026-11-30).
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

@@ -80,44 +80,16 @@ def symbol_status(item: dict, edges: tuple | None, floor: date, today: date, now
     """One watchlist row: how far back it is stored, whether backfill is done, whether newer
     data should exist (plan calendar), and what the last scan found at the source.
     `newest_any` is the newest bar any feed holds (each span is downloaded by one feed only)."""
-    target = max(floor, item["listed_from"]) if item.get("listed_from") else floor
-    first = datetime.fromtimestamp(edges[0] / 1000, ET).date() if edges else None
-    last = datetime.fromtimestamp(edges[1] / 1000, ET) if edges else None
-    reached = item.get("backfilled_to") or first
-    span = max(1, (today - target).days)
-    if item["asset"] == "future":
-        done = first is not None and first <= target + timedelta(days=7)
-    else:
-        done = item.get("backfilled_to") is not None and item["backfilled_to"] <= target
-    progress = 1.0 if done else (0.0 if reached is None else min(1.0, max(0.0, (today - reached).days / span)))
+    target, first, last, reached, done, progress, fresh, state = _status_facts(
+        item, edges, floor, today, now, tier, current, newest_any, horizon)
     missing_days = 0 if done else (today - target).days if reached is None else max(0, (reached - target).days)
     # calendar days to trading days (crypto trades every day)
     per_day = MINUTES_PER_DAY.get(item["asset"], 960) * (1 if item["asset"] == "crypto" else 5 / 7)
     left = 0 if done else math.ceil(missing_days * per_day / (bars_per_request or BARS_PER_REQUEST)) + (
         2 if reached is None else 0)
-
-    newest = datetime.fromtimestamp(newest_any / 1000, ET) if newest_any else None
-    hours = freshness.hours(item.get("source"), item["asset"])  # the feed's own (Blue Ocean: the nights)
-    exchange = item.get("exchange") if item["asset"] == "stock" else None  # a listing abroad: its exchange's days
-    fresh = freshness.assess(hours, tier, max(t for t in (last, newest) if t) if last or newest else None, now, exchange)
     source_through = None
     if probe and probe[1] is not None:
         source_through = datetime.fromtimestamp(probe[1] / 1000, ET)
-    # Behind by its last bar is not enough: a stock nobody traded after 16:37 stays short of the
-    # plan's last minute, yet it is complete once synced after the session was published. The
-    # sync's own rule (collector._due) decides: newer data can exist only if published since.
-    # (`horizon`: how far the run fetches it: freshness.history_horizon, completed sessions only,
-    # unless it is opened in the chart or on a watchlist)
-    published_since = item.get("synced_at") is None or \
-        collector._due(hours, tier, item["synced_at"], horizon or now, 0.0, exchange)
-    if item["ticker"] == current:
-        state = "fetching"
-    elif not done:
-        state = "backfilling" if reached else "queued"
-    elif fresh["state"] == "behind" and published_since:
-        state = "new"  # the plan has published newer data than is stored
-    else:
-        state = "current"
     return {
         "ticker": item["ticker"], "exchange": item.get("exchange"), "asset": item["asset"],
         "name": item.get("name"), "resolution": item["resolution"], "state": state,
@@ -128,6 +100,54 @@ def symbol_status(item: dict, edges: tuple | None, floor: date, today: date, now
         "probedAt": _iso(probe[0]) if probe else None, "sourceThrough": _iso(source_through),
         "confirmed": bool(source_through and last and source_through > last),
     }
+
+
+def brief_status(item: dict, edges: tuple | None, floor: date, today: date, now: datetime, tier: Tier,
+                 current: str | None, newest_any: int | None = None, horizon: datetime | None = None) -> dict:
+    """symbol_status's row cut to what the symbol list reads of it (ChartApp.symbols: the state, the
+    progress, the last bar, what the plan should have published and when next), each the same."""
+    _, _, last, _, _, progress, fresh, state = _status_facts(item, edges, floor, today, now, tier, current,
+                                                             newest_any, horizon)
+    return {"ticker": item["ticker"], "state": state, "progress": round(progress, 4), "last": _iso(last),
+            "expectedThrough": _iso(fresh["expectedThrough"]), "nextDue": _iso(fresh["nextDue"])}
+
+
+def _status_facts(item: dict, edges: tuple | None, floor: date, today: date, now: datetime, tier: Tier,
+                  current: str | None, newest_any: int | None, horizon: datetime | None) -> tuple:
+    """What a row's state rests on (symbol_status, brief_status): (target, first, last, reached, done,
+    progress, freshness.assess's answer, state). A first edge of None was not read (brief rows: a symbol
+    other than a future whose backfill date says how far back it reached; its first bar says nothing more)."""
+    target = max(floor, item["listed_from"]) if item.get("listed_from") else floor
+    first = datetime.fromtimestamp(edges[0] / 1000, ET).date() if edges and edges[0] is not None else None
+    last = datetime.fromtimestamp(edges[1] / 1000, ET) if edges else None
+    reached = item.get("backfilled_to") or first
+    span = max(1, (today - target).days)
+    if item["asset"] == "future":
+        done = first is not None and first <= target + timedelta(days=7)
+    else:
+        done = item.get("backfilled_to") is not None and item["backfilled_to"] <= target
+    progress = 1.0 if done else (0.0 if reached is None else min(1.0, max(0.0, (today - reached).days / span)))
+    newest = datetime.fromtimestamp(newest_any / 1000, ET) if newest_any else None
+    hours = freshness.hours(item.get("source"), item["asset"])  # the feed's own (Blue Ocean: the nights)
+    exchange = item.get("exchange") if item["asset"] == "stock" else None  # a listing abroad: its exchange's days
+    fresh = freshness.assess(hours, tier, max(t for t in (last, newest) if t) if last or newest else None, now, exchange)
+    if item["ticker"] == current:
+        state = "fetching"
+    elif not done:
+        state = "backfilling" if reached else "queued"
+    # Behind by its last bar is not enough: a stock nobody traded after 16:37 stays short of the
+    # plan's last minute, yet it is complete once synced after the session was published. The
+    # sync's own rule (collector._due) decides: newer data can exist only if published since.
+    # (`horizon`: how far the run fetches it: freshness.history_horizon, completed sessions only,
+    # unless it is opened in the chart or on a watchlist.) Asked only of a row that is behind: the
+    # others' state does not rest on it (it was asked of every row, some 26,000 calendar workings
+    # for the symbol list).
+    elif fresh["state"] == "behind" and (
+            item.get("synced_at") is None or collector._due(hours, tier, item["synced_at"], horizon or now, 0.0, exchange)):
+        state = "new"  # the plan has published newer data than is stored
+    else:
+        state = "current"
+    return target, first, last, reached, done, progress, fresh, state
 
 
 # The Fetcher's table: the rows most worth seeing first (what is being fetched, then new data,
@@ -146,49 +166,175 @@ def symbol_rows(store: Store, settings: Settings, source: str, now: datetime, cu
     symbol: with `detail`, only the first `detail` rows by relevance (`ranked`), and the `focus`
     tickers, get it (each marked `planned`); the others keep the estimate from what the feed holds
     itself."""
-    from liminal_libs.coverage import Planner
-    from liminal_libs.sources import feed_profiles, providers
+    from liminal_libs.sessions import calendar_pass
+    from liminal_libs.sources import feed_profiles
+
+    profiles = feed_profiles(settings)
+    watch = store.watchlist(source)
+    with calendar_pass():  # the same sessions for every symbol: worked out once for the feed's rows
+        shared = _Pass(store, now)
+        contracts_of, edges_of = _feed_edges(store, source, watch)
+        shared.newest_of = store.newest_many([i["ticker"] for i in watch if i["asset"] != "future"], "minute",
+                                             shared.holders)
+        rows, items = _feed_rows(store, settings, source, now, current, watch, shared, profiles, contracts_of,
+                                 edges_of)
+        chosen = set(range(len(rows))) if detail is None else \
+            {i for i, r in enumerate(rows) if r["ticker"] in focus} | (set(ranked(rows, order)[:detail]) if detail else set())
+        if not chosen:  # nothing to plan: no planner to read for it
+            return rows
+        return _plan_rows(store, source, now, rows, items, chosen, profiles)
+
+
+def symbol_states(store: Store, settings: Settings, now: datetime, watch: list[dict] | None = None) -> dict[str, dict[str, dict]]:
+    """{ticker: {feed: its row}} for every feed's watched symbols: what the symbol list (ChartApp.symbols)
+    reads of the Fetcher's rows (state, progress, last, expectedThrough, nextDue: brief_status), each
+    the same as symbol_rows(detail=0) gives it, in one pass over every feed: what the feeds share is read
+    once (the stored series, the priority requests and the pauses), the calendar's sessions are worked
+    out once (sessions.calendar_pass), the newest bar of a symbol in any feed comes from the feeds' own
+    edges where they are read anyway (newest_from_edges), and nothing only the Fetcher shows is read
+    (each feed's probes, the download plan). `watch`: every feed's watchlist rows, when the caller has
+    them already. Through the Fetcher's rows this took 5.4 of the list's 6.9 s for 9,454 symbols on
+    seven feeds (2026-11-30)."""
+    from liminal_libs.sessions import calendar_pass
+    from liminal_libs.sources import feed_profiles
+
+    watch = store.watchlist() if watch is None else watch
+    profiles = feed_profiles(settings)
+    by_feed: dict[str, list[dict]] = {}
+    for w in watch:
+        by_feed.setdefault(w["source"], []).append(w)
+    out: dict[str, dict[str, dict]] = {}
+    with calendar_pass():
+        shared = _Pass(store, now)
+        reads = {src: _feed_edges(store, src, by_feed[src], brief=True) for src in sorted(by_feed)}
+        shared.newest_of = newest_from_edges(
+            store, shared.holders, {src: edges for src, (_, edges) in reads.items()},
+            {src: [i["ticker"] for i in by_feed[src] if i["asset"] != "future"] for src in by_feed})
+        for src in sorted(by_feed):
+            rows, _ = _feed_rows(store, settings, src, now, None, by_feed[src], shared, profiles, *reads[src],
+                                 brief=True)
+            for r in rows:
+                out.setdefault(r["ticker"], {})[src] = r
+    return out
+
+
+def newest_from_edges(store: Store, holders: dict, edges: dict[str, dict[str, tuple]],
+                      asked: dict[str, list[str]]) -> dict[str, tuple[str, int]]:
+    """store.newest_many's answer for the tickers in `asked` ({feed: its tickers}), minute bars: {ticker:
+    (feed, ms)}, the newest bar in any feed holding the series (`holders`: series_holders), a tie to the
+    first in its holders' order. A feed whose edges were read for the ticker (`edges`: {feed:
+    bar_edges_many's answer for its `asked` tickers}, the same index ends) gives its newest from them;
+    only the holders not read that way are asked (newest_many on just those)."""
+    read = {src: set(tickers) for src, tickers in asked.items()}
+    known: dict[str, dict[str, int | None]] = {}
+    rest: dict[tuple[str, str], list[str]] = {}
+    for t in dict.fromkeys(t for tickers in asked.values() for t in tickers):
+        key = t.upper()
+        mine = known[t] = {}
+        for src in holders.get((key, "minute"), ()):
+            if t in read.get(src, ()):
+                e = edges.get(src, {}).get(t)
+                mine[src] = e[1] if e else None
+            else:
+                rest.setdefault((key, "minute"), []).append(src)
+    others = store.newest_many([t for t in known if (t.upper(), "minute") in rest], "minute", rest) if rest else {}
+    out = {}
+    for t, mine in known.items():
+        other = others.get(t)
+        best = None
+        for src in holders.get((t.upper(), "minute"), ()):
+            m = mine[src] if src in mine else (other[1] if other and other[0] == src else None)
+            if m is not None and (best is None or m > best[1]):
+                best = (src, m)
+        if best is not None:
+            out[t] = best
+    return out
+
+
+class _Pass:
+    """What every feed's rows read alike, read once for a pass over one feed's symbols or every feed's:
+    the stored series, the symbols opened in the chart or on a watchlist, the updates pause; and the
+    caller's `newest_of` (the newest bar of each symbol in any feed: each span is downloaded by one feed
+    only)."""
+
+    def __init__(self, store: Store, now: datetime):
+        self.holders = store.series_holders()  # once, not once a symbol
+        self.asked = collector.priority_requests(store, now)  # opened in the chart: taken before anything else
+        self.live_too = set(self.asked) | set(collector.watchlist_tickers(store))  # fetched through the session
+        self.paused = collector.updates_pause(store, now)
+        self.picked = collector.picked_symbols(store, now) if self.paused else set()
+        self.newest_of: dict[str, tuple[str, int]] = {}
+
+
+def _feed_edges(store: Store, source: str, watch: list[dict], brief: bool = False) -> tuple[dict[str, set], dict[str, tuple]]:
+    """A feed's continuous futures' contracts ({product: {contract}}) and the first and last minute bar of
+    each of its symbols and contracts ({ticker: (first, last)}). `brief` (brief_status's rows): the first
+    only where a row rests on it (a symbol without a backfill date, a future's contracts), None elsewhere:
+    half the index seeks."""
+    # Each kind of fact read once for all of the feed's symbols, a few statements whatever their number
+    # (Monday list item 16, 2026-11-24): read a symbol at a time they were about seven statements each,
+    # some 230,000 for 33,145 symbols, 11 s on Windows and two minutes from Linux, where each crosses the link.
+    rolls = store.rolls_of(source) if any(i["asset"] == "future" for i in watch) else {}
+    contracts_of = {i["source_ticker"]: {t for _, t in rolls.get(i["source_ticker"], ())}  # source_ticker = product
+                    for i in watch if i["asset"] == "future"}
+    plain = [i["ticker"] for i in watch if i["asset"] != "future"]
+    contracts = sorted({t for c in contracts_of.values() for t in c})
+    if not brief:
+        return contracts_of, store.bar_edges_many(source, plain + contracts)
+    firsts = {i["ticker"] for i in watch if i["asset"] != "future" and i.get("backfilled_to") is None} | set(contracts)
+    edges = store.bar_edges_many(source, sorted(firsts))
+    lasts = [t for t in plain if t not in firsts]  # each one's newest bar in this feed alone: newest_many's seeks
+    for t, (_, ms) in store.newest_many(lasts, "minute", {(t.upper(), "minute"): [source] for t in lasts}).items():
+        edges[t] = (None, ms)
+    return contracts_of, edges
+
+
+def _feed_rows(store: Store, settings: Settings, source: str, now: datetime, current: str | None,
+               watch: list[dict], shared: _Pass, profiles: dict, contracts_of: dict, edges_of: dict,
+               brief: bool = False) -> tuple[list[dict], list[tuple]]:
+    """One feed's rows (symbol_status, then what holds a symbol back: closed, retired, blocked, next,
+    held), each with its watch row and history floor. `brief`: brief_status's rows, and the last
+    scans' findings are not read (the symbol list shows none of them)."""
+    from liminal_libs.sources import providers
 
     today = now.date()
-    profiles = feed_profiles(settings)
     plugin = providers().get(source)
     per_request = plugin.per_request.get("minute") if plugin else None  # None: BARS_PER_REQUEST
     keys_missing = bool(plugin and plugin.keys_set(settings) is False)
     settings = settings.for_source(source)
     me = profiles.get(source)
-    holders = store.series_holders()  # once, not once a symbol
-    from liminal_libs import collector
-
-    asked = collector.priority_requests(store, now)  # opened in the chart: taken before anything else
-    live_too = set(asked) | set(collector.watchlist_tickers(store))  # fetched through the session
-    paused = collector.updates_pause(store, now)
-    picked = collector.picked_symbols(store, now) if paused else set()
+    asked, live_too, paused, picked, newest_of = shared.asked, shared.live_too, shared.paused, shared.picked, shared.newest_of
     rows, items = [], []
-    # Each kind of fact read once for all of the feed's symbols, a few statements whatever their number
-    # (Monday list item 16, 2026-11-24): read a symbol at a time they were about seven statements each,
-    # some 230,000 for 33,145 symbols, 11 s on Windows and two minutes from Linux, where each crosses the link.
-    watch = store.watchlist(source)
-    rolls = store.rolls_of(source) if any(i["asset"] == "future" for i in watch) else {}
-    contracts_of = {i["source_ticker"]: {t for _, t in rolls.get(i["source_ticker"], ())}  # source_ticker = product
-                    for i in watch if i["asset"] == "future"}
-    plain = [i["ticker"] for i in watch if i["asset"] != "future"]
-    edges_of = store.bar_edges_many(source, plain + sorted({t for c in contracts_of.values() for t in c}))
-    newest_of = store.newest_many(plain, "minute", holders)
-    probes = store.probes(source)
+    probed = {} if brief else store.probes(source)
+    # the same for every symbol of an asset class (and exchange abroad) at one moment: once each
+    floors: dict[str, date] = {}
+    horizons: dict[tuple, datetime] = {}
     for item in watch:
-        floor = history_floor(settings.tier, today, item["asset"])
-        if item["asset"] == "future":
+        asset = item["asset"]
+        floor = floors.get(asset)
+        if floor is None:
+            floor = floors[asset] = history_floor(settings.tier, today, asset)
+        if asset == "future":
             spans = [e for e in (edges_of.get(t) for t in contracts_of[item["source_ticker"]]) if e]
             edges = (min(e[0] for e in spans), max(e[1] for e in spans)) if spans else None
         else:
             edges = edges_of.get(item["ticker"])
-        newest = newest_of.get(item["ticker"]) if item["asset"] != "future" else None
-        horizon = now if item["ticker"] in live_too else \
-            freshness.history_horizon(freshness.hours(source, item["asset"]), settings.tier, now,
-                                      item.get("exchange") if item["asset"] == "stock" else None)
-        row = symbol_status(item, edges, floor, today, now, settings.tier, current,
-                            probes.get(item["ticker"].upper()), newest[1] if newest else None,
-                            per_request, horizon=horizon)
+        newest = newest_of.get(item["ticker"]) if asset != "future" else None
+        if item["ticker"] in live_too:
+            horizon = now
+        else:
+            key = (asset, item.get("exchange") if asset == "stock" else None)
+            horizon = horizons.get(key)
+            if horizon is None:
+                horizon = horizons[key] = freshness.history_horizon(freshness.hours(source, asset), settings.tier,
+                                                                    now, key[1])
+        if brief:
+            row = brief_status(item, edges, floor, today, now, settings.tier, current,
+                               newest[1] if newest else None, horizon)
+        else:
+            row = symbol_status(item, edges, floor, today, now, settings.tier, current,
+                                probed.get(item["ticker"].upper()), newest[1] if newest else None,
+                                per_request, horizon=horizon)
         if item.get("closed_at"):
             row.update(state="closed", requestsLeft=0, progress=1.0, note="archive complete: not asked again")
         elif item.get("retired_on"):
@@ -207,8 +353,18 @@ def symbol_rows(store: Store, settings: Settings, source: str, now: datetime, cu
             row.update(state="held", note=f"updates paused until {paused['until'][:10]}: not picked, not missing much")
         rows.append(row)
         items.append((item, floor))
-    chosen = set(range(len(rows))) if detail is None else \
-        {i for i, r in enumerate(rows) if r["ticker"] in focus} | set(ranked(rows, order)[:detail])
+    return rows, items
+
+
+def _plan_rows(store: Store, source: str, now: datetime, rows: list[dict], items: list[tuple], chosen: set[int],
+               profiles: dict) -> list[dict]:
+    """The `chosen` rows' download plans (symbol_rows): the spans this feed should download, as requests."""
+    from liminal_libs.coverage import Planner
+    from liminal_libs.sources import providers
+
+    plugin = providers().get(source)
+    per_request = plugin.per_request.get("minute") if plugin else None  # None: BARS_PER_REQUEST
+    me = profiles.get(source)
     planner = Planner(store, profiles, now)  # the scores, the scheme and the watch rows read once for the pass
     for i in sorted(chosen):
         row, (item, floor) = rows[i], items[i]
