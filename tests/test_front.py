@@ -598,3 +598,57 @@ def test_the_profile_cookie_opens_the_app_only_as_who_is_signed_in(tmp_path, mon
         srv.shutdown()
         srv.server_close()
         front.close()
+
+
+WRITE = {"X-Liminal-Charts": "1"}
+
+
+@pytest.mark.parametrize("case, method, path, headers, status", [
+    ("integrator", "POST", "/api/requests", WRITE, 411),
+    ("platform", "POST", "/platform/api/x", WRITE, 411),
+    ("login", "POST", "/login/api/sign-in", WRITE, 411),
+    ("ui", "POST", "/api/ui", WRITE, 411),
+    ("ui-put", "PUT", "/api/ui", WRITE, 405),
+    ("no-header", "POST", "/api/requests", {}, 403),
+    ("no-integrator", "POST", "/api/requests", WRITE, 503),
+    ("no-login", "POST", "/login/api/sign-in", WRITE, 503)])
+def test_a_body_by_chunks_through_the_front_is_refused_and_read_after_the_answer(tmp_path, monkeypatch, upstream,
+                                                                                unread_after_the_answer, case, method,
+                                                                                path, headers, status):
+    """A body sent by chunks (a Transfer-Encoding, no length) through the front (0.2.17, on liminal-libs 1.112.2).
+    Passed on to the integrator or the platform (the library's forward), it went as a request with no body and its
+    chunks were left unread on the connection; the login held here (the library's frame) and the UI's preferences
+    answered it as one with no body. Each refuses it now, 411, and reads it after the answer. The front's own refusals
+    (the 403 of a write without its header, the UI's 405, the 503s with no integrator or no login) read a body by its
+    length alone (its _drain) and left one by chunks unread: they are the library's refusals now (web.refuse,
+    web.refuse_json), which read it after the answer. In order, with no race (conftest's unread_after_the_answer): the
+    head alone, its answer read, then the chunks and the client's end; the front's handler, about to close, finds
+    nothing unread there."""
+    monkeypatch.setenv("LIMINAL_FETCHER_PORT", "none" if case == "no-integrator" else str(upstream.server_address[1]))
+    platform = None
+    if case == "platform":
+        platform = ThreadingHTTPServer(("127.0.0.1", 0), PlatformStandIn)
+        threading.Thread(target=platform.serve_forever, daemon=True).start()
+        monkeypatch.setenv("LIMINAL_PLATFORM_URL", f"http://127.0.0.1:{platform.server_address[1]}")
+    if case == "login":
+        monkeypatch.setattr(ChartsApp, "LOGIN_CLASS", StandInLogin)
+        for var in ("LIMINAL_CHARTS_LOGIN", "LIMINAL_LOGIN_URL"):
+            monkeypatch.delenv(var, raising=False)
+    front = Front(tmp_path / "liminal.db", log=lambda m: None)
+    try:
+        got, body, left = unread_after_the_answer(make_front_handler(front), path, method, headers=headers)
+    finally:
+        front.close()
+        if platform is not None:
+            platform.shutdown()
+            platform.server_close()
+    assert got == status and left == [b""], (case, got, body, left)
+    if status == 403:
+        assert body == b"missing request header"
+    elif status == 411:
+        assert json.loads(body) == {"error": "Content-Length required"}
+    elif status == 405:
+        assert "set with POST" in json.loads(body)["error"]
+    else:
+        said = "the integrator is not running" if case == "no-integrator" else "has no login here"
+        assert said in json.loads(body)["error"]

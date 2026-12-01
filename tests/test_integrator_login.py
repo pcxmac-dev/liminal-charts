@@ -2,7 +2,8 @@
 and integrator inherit the login function, they are separate login instances, class vs object"): an object of the login
 class its frame holds, answered under /login/ at the integrator's port before the app wakes, the page its sign-in until
 signed in there, its tray at /api/trays; the data API is not behind it (the chart app's front reads it). A stand-in
-plays the login class, another the integrator's frame; no process starts."""
+plays the login class, another the integrator's frame; no process starts. The data API's refusals that read a body
+(0.2.17: the integrator's server serves it) are here too."""
 from __future__ import annotations
 
 import http.client
@@ -12,6 +13,7 @@ from dataclasses import replace
 
 from liminal_libs.apps import App, EnvironmentLogin
 from liminal_libs.config import load_settings
+from liminal_libs.storage import Store
 from liminal_charts.gui import server
 
 
@@ -157,3 +159,32 @@ def test_without_the_integrators_login_its_page_opens_as_before(tmp_path, monkey
         assert b'<body data-mode="fetcher">' in _call(port, "GET", "/")[1] and charts._login_object is None
     finally:
         _ended(stop, thread, join)
+
+
+class LoginLess(Integratorish):
+    """The integrator's frame, inheriting the login (whatever the environment says), whose login could not be made."""
+
+    def inherits_login(self) -> bool:
+        return True
+
+    def login_object(self):
+        return None
+
+
+def test_the_data_apis_refusals_read_a_body_after_the_answer(tmp_path, unread_after_the_answer):
+    """The data API's two refusals that read a body by its length alone (web.drain) and answered: a write without its
+    header (403), and a request of the integrator's login, which could not be made (503). One they could not read so
+    (by chunks, here) was left unread when the connection closed: Windows resets such a connection, and the answer may
+    be lost. They are the library's refusals now (0.2.17: web.refuse, web.refuse_json), which read it after the answer.
+    In order, with no race (conftest's unread_after_the_answer)."""
+    store = Store(tmp_path / "m.db", check_same_thread=False)
+    try:
+        handler = server.make_handler(server.ChartApp(store), [0])
+        assert unread_after_the_answer(handler, "/api/layouts") == (403, b"missing request header", [b""])
+        frame = LoginLess(log=lambda m: None)
+        handler = server.make_handler(server.ChartApp(store, mode="fetcher", frame=frame), [0])
+        got, body, left = unread_after_the_answer(handler, "/login/api/sign-in", headers={"X-Liminal-Charts": "1"})
+        said = {"error": "the integrator inherits the login, but it could not be made here (see its log)"}
+        assert (got, json.loads(body), left) == (503, said, [b""])
+    finally:
+        store.close()

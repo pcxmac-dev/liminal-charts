@@ -1354,6 +1354,37 @@ here. The library's test calls forward() with a stand-in connection.
 - Made as 0.2.15 on liminal-libs 1.111.0 (#6, perf-symbols); the review's second pass landed its
   0.2.15 and 1.111.0 first, so it is 0.2.16 on liminal-libs 1.112.0 (2026-11-30).
 
+### Two gaps at the front: a body by chunks, a refusal's wait (0.2.17, 2026-12-01, provisional)
+
+The two gaps liminal-libs 1.112.1's report left seen and not changed, on the user's "Fix in a later patch"
+(2026-12-01).
+
+- **A body by chunks** (a request with a Transfer-Encoding, and no length): the front passed it on to the integrator,
+  or to the platform, as a request with no body (the library's `forward`), and its chunks were left unread on the
+  connection, which Windows resets when it closes (the answer may be lost); a data API write so passed on acted on an
+  empty body. The login held here and the Codebase views (the library's frame, through `serve_object`) answered it as
+  a write with no body, and so did the UI's preferences (`/api/ui`, answered here). liminal-libs 1.112.2 refuses it,
+  411 Length Required, and reads it after the answer (`web.by_length`, in `forward` and in the frame's writes); the
+  UI's preferences ask it too.
+- **The front's own refusals** (gui/front.py: the 403 of a write without its header, the UI preferences' 400 and 405,
+  the 503s with no integrator and with no login) read a body by its length and nothing after (`_drain`, the front's
+  own copy of the library's drain, from before 1.112.1, with no time limit either): one sent by chunks, or longer
+  than MAX_BODY, was left unread. They are the library's refusals now (`web.refuse`, `web.refuse_json`): what drain
+  cannot read before the answer is read after it. `_drain` is gone.
+- **A refusal's wait**: the library's drain read a body by its length with no time limit, so a client that said a
+  length and sent less held the handler's thread as long as it kept its connection open. Since liminal-libs 1.112.2 it
+  reads for 5 s at the most (`LINGER_SECONDS`), and what is left is read after the answer (10 MiB and 5 s at the most,
+  as since 1.112.1), the connection then closed. The data API's two refusals that called drain and answered
+  (gui/server.py: the 403 of a write without its header, the 503 when the integrator's login could not be made) are
+  the library's refusals now too; the integrator serves the data API, so it has them with this release.
+- The library's floor is 1.112.2 (gui/web.py imports `by_length`).
+- Tests: tests/test_front.py (a body by chunks through the front, in order: the head alone, its answer read, then the
+  chunks and the client's end; the front's handler, about to close, finds nothing unread. Passed on to the integrator
+  and to the platform, to the login held here and to the UI's preferences: 411; a write without its header: 403; the
+  UI's preferences by PUT: 405; no integrator, no login: 503), tests/test_integrator_login.py (the data API's 403 and
+  503, the same way), conftest's `unread_after_the_answer`. Taken out once each, the 7 pieces each fail one of them;
+  so do the library's `by_length` in `forward` and in the frame's writes, each taken out.
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

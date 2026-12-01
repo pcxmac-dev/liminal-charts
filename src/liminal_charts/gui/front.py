@@ -328,8 +328,9 @@ def make_front_handler(front: Front):
             if not self._local() or not self._from_this_app():
                 return
             if self.headers.get(WRITE_HEADER) != "1":
-                self._drain()  # as its other refusals: with the body unread, Windows resets the connection, the 403 lost
-                return self._send(HTTPStatus.FORBIDDEN, b"missing request header", "text/plain")
+                # its body read and dropped before the answer, or after it when it cannot be (web.refuse, 0.2.17): left
+                # unread, Windows resets the connection and the 403 is lost
+                return web.refuse(self, HTTPStatus.FORBIDDEN, b"missing request header")
             if urlsplit(self.path).path == web.UI_PATH:
                 return self._ui(method)
             if _is_login(urlsplit(self.path).path):
@@ -385,9 +386,12 @@ def make_front_handler(front: Front):
 
             raw = self.headers.get("Content-Length") or "0"
             if method not in ("GET", "POST") or not raw.isdecimal() or int(raw) > web.MAX_BODY:
-                self._drain()
-                return self._json({"error": "the UI's preferences are read with GET and set with POST {\"theme\": name}"},
-                                  HTTPStatus.BAD_REQUEST if method in ("GET", "POST") else HTTPStatus.METHOD_NOT_ALLOWED)
+                # (refused as every refusal is: its body read before the answer, or after it, web.refuse_json, 0.2.17)
+                status = HTTPStatus.BAD_REQUEST if method in ("GET", "POST") else HTTPStatus.METHOD_NOT_ALLOWED
+                return web.refuse_json(self, {"error": "the UI's preferences are read with GET and set with POST "
+                                                       "{\"theme\": name}"}, status)
+            if not web.by_length(self):  # a body by chunks: refused (411), read after the answer (0.2.17)
+                return
             try:
                 if method == "GET":
                     return self._json(web.ui_preferences())
@@ -397,22 +401,14 @@ def make_front_handler(front: Front):
             except Exception as e:  # noqa: BLE001 - answered, not dropped: the file unwritable, unreadable
                 return self._json({"error": f"the UI's preferences: {type(e).__name__}: {e}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
-        def _drain(self) -> None:
-            """A request's body read and dropped before an answer that does not use it (a connection
-            kept alive must not find it before the next request)."""
-            raw = self.headers.get("Content-Length") or "0"
-            if raw.isdecimal() and 0 < int(raw) <= web.MAX_BODY:
-                self.rfile.read(int(raw))
-
         def _proxy(self, method: str) -> None:
             """The request passed on to the integrator's data API, its answer passed back (an event
             stream as it comes)."""
             port = front.integrator_port()
-            if port is None:
-                self._drain()
-                return self._json({"error": f"the integrator is not running (nothing answers at its port): {front.name} "
-                                            "has no data to show until it is started; nothing is started from here"},
-                                  HTTPStatus.SERVICE_UNAVAILABLE)
+            if port is None:  # (refused: its body read before the answer, or after it, web.refuse_json, 0.2.17)
+                return web.refuse_json(self, {"error": f"the integrator is not running (nothing answers at its port): "
+                                                       f"{front.name} has no data to show until it is started; nothing "
+                                                       "is started from here"}, HTTPStatus.SERVICE_UNAVAILABLE)
             # a login's session stays here: its cookie (drop_cookies), and the same session sent as the header
             # (X-Liminal-Session: a LoginClient program, the Desk's other clients), which the library's forward passes
             # on with the headers it names (item 14's review, A7: a live session's token handed to another process)
@@ -425,10 +421,9 @@ def make_front_handler(front: Front):
             answer and its cookies (at /, so the main page's request carries the session and the front can ask
             who is signed in)."""
             login = front.login_object()
-            if login is None:
-                self._drain()
-                return self._json({"error": f"{front.name} has no login here (turned off, or liminal-login is not "
-                                            "installed)"}, HTTPStatus.SERVICE_UNAVAILABLE)
+            if login is None:  # (refused: its body read before the answer, or after it, web.refuse_json, 0.2.17)
+                return web.refuse_json(self, {"error": f"{front.name} has no login here (turned off, or liminal-login "
+                                                       "is not installed)"}, HTTPStatus.SERVICE_UNAVAILABLE)
             path = self.path[len(LOGIN_PREFIX):]
             if not path or path.startswith("?"):
                 path = "/" + path

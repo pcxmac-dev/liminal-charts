@@ -2132,10 +2132,9 @@ def make_handler(app: ChartApp, port_ref: list[int]):
             if not self._local() or not self._from_this_app():
                 return True
             login = app.frame.login_object()
-            if login is None:
-                web.drain(self)
-                self._json({"error": "the integrator inherits the login, but it could not be made here (see its log)"},
-                           HTTPStatus.SERVICE_UNAVAILABLE)
+            if login is None:  # (refused: its body read before the answer, or after it, web.refuse_json, 0.2.17)
+                web.refuse_json(self, {"error": "the integrator inherits the login, but it could not be made here (see "
+                                                "its log)"}, HTTPStatus.SERVICE_UNAVAILABLE)
                 return True
             rest = self.path[len("/login"):]
             if not rest or rest.startswith("?"):
@@ -2209,8 +2208,9 @@ def make_handler(app: ChartApp, port_ref: list[int]):
             if not self._local() or not self._from_this_app():
                 return
             if self.headers.get(WRITE_HEADER) != "1":
-                web.drain(self)  # its body read and dropped first: unread, Windows resets the connection, the 403 lost
-                return self._send(HTTPStatus.FORBIDDEN, b"missing request header", "text/plain")
+                # its body read and dropped before the answer, or after it when it cannot be (web.refuse, 0.2.17): left
+                # unread, Windows resets the connection and the 403 is lost
+                return web.refuse(self, HTTPStatus.FORBIDDEN, b"missing request header")
             raw_length = self.headers.get("Content-Length") or "0"
             length = int(raw_length) if raw_length.isdecimal() else -1  # not a size: refused, never read
             if length < 0:
