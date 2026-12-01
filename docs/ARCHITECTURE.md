@@ -1319,6 +1319,19 @@ here. The library's test calls forward() with a stand-in connection.
   carries, so the front cannot tell the platform's from its own, as it does a cookie. It is kept at the front here too.
 - Tests: tests/test_front.py, a platform stand-in recording what it was handed.
 
+### Its suite on liminal-libs 1.111.0 (0.2.15, 2026-11-30, provisional)
+
+- **A stand-in login where a test asks what is a person's** (the review's second pass, NL 6; the user, 2026-11-27:
+  "An app started with its login turned off: refuse page-only asks"). This suite starts the charts app with its
+  login turned off (`LIMINAL_CHARTS_LOGIN=none`, conftest), and since liminal-libs 1.111.0 such an app shows no one
+  at its page, so the remotes' fetch the front answers (`POST /api/codebase/fetch`, a person's at the page alone) was
+  refused there (401). tests/test_codebase_view.py now gives the charts app the library's stand-in
+  (`liminal_libs.apps.standins.PersonLogin`, through `use`) and asks the fetch for a person shown (202, as before)
+  and for no one (401, and git asks no remote); a new test asks it with the login turned off (refused in words that
+  name `LIMINAL_CHARTS_LOGIN`, no remote asked).
+- Tests only: the charts' own code did not change, and the library's floor stays 1.109.0 (on a library before
+  1.111.0, which answered that fetch with the login turned off, no stand-in is given and the new test is skipped).
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

@@ -17,11 +17,18 @@ import pytest
 from liminal_libs.apps import App, Codebase, EnvironmentLogin
 from liminal_libs.storage import Store
 
+from liminal_charts.frame import ChartsApp
 from liminal_charts.gui import web
 from liminal_charts.gui.front import Front, make_front_handler
 from liminal_charts.gui.server import ChartApp, make_handler
 
 from .test_front import upstream  # noqa: F401 - the integrator's data API as a small echoing server
+
+try:  # liminal-libs 1.111.0: an app whose login is turned off (this suite's conftest) shows no one at its page, and
+    # what is a person's there alone is refused: a test that asks such a thing gives the charts app a stand-in login
+    from liminal_libs.apps import standins
+except ImportError:  # a library before it answered those asks with the login turned off
+    standins = None
 
 
 def _workspace(tmp_path):
@@ -99,6 +106,8 @@ def _check_the_shape(got, name):
 def test_the_charts_page_asks_the_charts_app_the_front_holds_never_the_integrator(tmp_path, monkeypatch, upstream):  # noqa: F811
     monkeypatch.setenv("LIMINAL_FETCHER_PORT", str(upstream.server_address[1]))  # an integrator answering: not asked
     monkeypatch.setenv("LIMINAL_LOGIN_URL", "none")
+    if standins is not None:  # the remotes' fetch below is a person's at its page alone: one is shown there
+        standins.use(monkeypatch, ChartsApp, ChartsApp.LOGIN_VAR, ChartsApp.LOGIN_URL_VAR)
     front = Front(tmp_path / "liminal.db", log=lambda m: None)
     codebase, asked, ws = _stand_in(front.charts, tmp_path)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), make_front_handler(front))
@@ -114,12 +123,38 @@ def test_the_charts_page_asks_the_charts_app_the_front_holds_never_the_integrato
         assert not [a for a, _ in asked if a.startswith("git fetch")]  # a reading asks no remote
         # the remotes asked on the user's click: a write, the page's own alone
         assert _call(port, "POST", "/api/codebase/fetch", {}, header=False)[0] == 403
+        if standins is not None:  # and a person's there alone: refused while the login shows no one, git asked nothing
+            standins.nobody(monkeypatch)
+            assert _call(port, "POST", "/api/codebase/fetch", {})[0] == 401
+            assert not [a for a, _ in asked if a.startswith("git fetch")]
+            monkeypatch.setattr(standins.PersonLogin, "shown", True)
         assert _call(port, "POST", "/api/codebase/fetch", {}) == (202, {"started": True})
         _ended(codebase)
         assert ("git fetch --quiet", str((ws / "app").resolve())) in asked
         # the library's drawing is served beside the page's own files
         status, drawing = _call(port, "GET", "/codebase.js")
         assert status == 200 and b"window.LiminalCodebase = {" in drawing
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_with_its_login_turned_off_the_charts_page_asks_no_remote(tmp_path, monkeypatch):
+    """liminal-libs 1.111.0 (the user, 2026-11-27: "An app started with its login turned off: refuse page-only
+    asks"): the charts app as this suite starts it (LIMINAL_CHARTS_LOGIN=none, conftest) shows no one at its page, so
+    the remotes' fetch, a person's there alone, is refused at the front in words that name that variable, and git is
+    asked nothing. A library before 1.111.0 answered it."""
+    if standins is None:
+        pytest.skip("liminal-libs before 1.111.0 answers a page-only ask with the login turned off")
+    monkeypatch.setenv("LIMINAL_FETCHER_PORT", "none")
+    front = Front(tmp_path / "liminal.db", log=lambda m: None)
+    codebase, asked, ws = _stand_in(front.charts, tmp_path)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_front_handler(front))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        status, got = _call(srv.server_address[1], "POST", "/api/codebase/fetch", {})
+        assert status == 401 and "LIMINAL_CHARTS_LOGIN" in got["error"], got
+        assert not [a for a, _ in asked if a.startswith("git fetch")]
     finally:
         srv.shutdown()
         srv.server_close()
