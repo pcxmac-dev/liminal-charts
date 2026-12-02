@@ -54,6 +54,7 @@ def test_a_batch_hands_over_the_trades_it_withdrew():
     assert standing == [fix] and gone == [{**t, "withdrawn": True}] and taken == [t]
 
 
+@pytest.mark.usefixtures("no_process")  # 0.2.19: its derivation's code version started git (conftest)
 def test_a_bar_the_stream_joined_partway_through_is_never_claimed_whole(tmp_path):
     rec = live.Recorder(tmp_path / "m.db", coins=(), stock_keys=("PKTESTKEY", "test-secret"),
                         log=lambda *_: None, connect=lambda url: None)

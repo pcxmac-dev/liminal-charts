@@ -311,27 +311,57 @@ def test_kept_files_recorded_absolute_are_made_relative(tmp_path):
         assert datasets.relink_local_paths(store, log=lambda *_: None) == 0  # done once
 
 
-def _git_repo(root, commits):
-    """A repository with one file committed in versions: [(iso date, text)]."""
-    import os
-    import subprocess
+class _StandInGit:
+    """git, for the library's dataset reader (datasets._git), over repositories made here (0.2.19: the test made a
+    real one with git, and the library read it with git; no test starts a process). A repository is a folder with a
+    .git folder and its file's versions: [(iso date, text)], committed in that order, the file checked out at the
+    newest. It answers what the reader asks, as git would: a fetch from an origin there is not, a ref by rev-parse
+    (HEAD alone), the file's commits oldest first (`log --reverse --format=%H %cI <ref> -- <path>`), a version by
+    `show <sha>:<path>`, and a checkout; anything else fails the test."""
 
-    root.mkdir(parents=True)
-    run = lambda *a, env=None: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True,
-                                              env={**os.environ, **(env or {})})
-    run("init", "-q", "-b", "main")
-    run("config", "user.email", "t@example.invalid")
-    run("config", "user.name", "t")
-    (root / "data").mkdir()
-    for when, text in commits:
-        (root / "data" / "data.csv").write_text(text)
-        run("add", "data/data.csv")
-        run("commit", "-q", "-m", when, env={"GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when})
+    PATH = "data/data.csv"
+
+    def __init__(self):
+        self.repos: dict = {}
+        self.asked: list[tuple] = []
+
+    def make(self, root, commits):
+        import hashlib
+
+        (root / ".git").mkdir(parents=True)
+        (root / "data").mkdir()
+        (root / "data" / "data.csv").write_text(commits[-1][1])
+        self.repos[root] = [(hashlib.sha1(f"{i} {when} {text}".encode()).hexdigest(), when, text)
+                            for i, (when, text) in enumerate(commits)]
+
+    def __call__(self, repo, *args, binary=False):
+        self.asked.append(args)
+        commits = self.repos[repo]
+        if args == ("fetch", "--quiet", "origin"):
+            raise datasets.GitError("'origin' does not appear to be a git repository")
+        if args[:3] == ("rev-parse", "--verify", "--quiet"):
+            if args[3] != "HEAD":
+                raise datasets.GitError(f"git {args[0]} failed")
+            out = commits[-1][0] + "\n"
+        elif args == ("log", "--reverse", "--format=%H %cI", "HEAD", "--", self.PATH):
+            out = "".join(f"{sha} {when}\n" for sha, when, _ in commits)
+        elif args[0] == "show" and len(args) == 2:
+            sha, path = args[1].split(":", 1)
+            assert path == self.PATH
+            out = next(text for s, _, text in commits if s == sha)
+        elif args == ("checkout", "--quiet", "--detach", "HEAD"):
+            out = ""
+        else:
+            raise AssertionError(f"git {args} is not what the reader asks")
+        return out.encode() if binary else out
 
 
+@pytest.mark.usefixtures("no_process")  # 0.2.19: no git started, by the test or by the library
 def test_a_github_dataset_is_imported_commit_by_commit(tmp_path, monkeypatch):
     repos = tmp_path / "repos"
-    _git_repo(repos / "datasets" / "s-and-p-500", [
+    git = _StandInGit()
+    monkeypatch.setattr(datasets, "_git", git)
+    git.make(repos / "datasets" / "s-and-p-500", [
         ("2024-02-01T04:00:00+00:00", "Date,SP500,PE10\n1990-01-01,339.97,17.05\n2024-01-01,4815.6,31.1\n"),
         ("2024-03-01T04:00:00+00:00", "Date,SP500,PE10\n1990-01-01,339.97,17.05\n2024-01-01,4815.6,31.1\n2024-02-01,5011.9,32.2\n"),
         ("2024-04-01T04:00:00+00:00", "Date,SP500,PE10\n1990-01-01,339.97,17.05\n2024-01-01,4815.6,31.3\n2024-02-01,5011.9,32.2\n"),
@@ -353,6 +383,8 @@ def test_a_github_dataset_is_imported_commit_by_commit(tmp_path, monkeypatch):
         assert mid_march["value"].tolist() == [17.05, 31.1, 32.2]  # February's value came on 1 March; 31.3 not yet
         assert len(store.dataset_files(name)) == 3 and all(f["origin"] for f in store.dataset_files(name).values())
         assert fetch(store, ["shiller-us-market-monthly"], today=TODAY, log=lambda *_: None, force=True) == {name: 0}
+    assert [a for a in git.asked if a[0] == "show"] == [("show", f"{sha}:data/data.csv") for sha, _, _ in
+                                                       git.repos[repos / "datasets" / "s-and-p-500"]]  # each once
 
 
 def test_values_stored_before_versioning_are_carried_over(tmp_path):

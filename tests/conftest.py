@@ -9,11 +9,13 @@ from typing import Iterator
 
 import pytest
 
-from liminal_libs import live
+from liminal_libs import live, provenance
 from liminal_libs.errors import NotEntitled
 from liminal_libs.models import Exchange, Instrument, country
 from liminal_libs.sources.base import DataSource
 from liminal_libs.storage import Store
+
+REAL_CODE_VERSION = provenance.code_version  # the real one, taken before any test (_no_git_for_provenance)
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -78,6 +80,21 @@ def _nothing_kept_in_this_users_environment(monkeypatch):
             monkeypatch.setenv(name, value)
 
     monkeypatch.setattr(config.UserEnvironment, "save", kept_here)
+
+
+@pytest.fixture(autouse=True)
+def _no_git_for_provenance():
+    """Every test (0.2.19, Monday list item 12's follow-up; the library's suite has had its own since 1.112.5): a
+    derived result records the code that computed it (liminal_libs.provenance.code_version: `git rev-parse` and `git
+    status` on the library's own checkout, asked once a process), so the first test of a run to record one
+    (test_activity's sync, or test_open_findings' recorder, by the order) started git for real, twice. A test's code
+    version is a stand-in's ("test"): no test starts git for it (tests/test_no_process.py). It is put in place apart
+    from the test's own monkeypatch, which a test may undo half way (test_review_fetcher's failing build did, and its
+    rebuild then asked git); a test reads the real one, git stood in for, as REAL_CODE_VERSION.__wrapped__ (unwrapped:
+    its once-a-process memory left alone)."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(provenance, "code_version", lambda: "test")
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -508,3 +525,56 @@ def joined(thread: threading.Thread, what: str, within: float = Said.BOUND_S) ->
 def join():
     """joined, for a test's served thread."""
     return joined
+
+
+class Reached(AssertionError):
+    """A process a test started for real (`no_process`): an assertion's failure, which no `except OSError` or
+    `except SubprocessError` in the code under test takes for a program that is not there."""
+
+
+@pytest.fixture
+def no_process():
+    """A test that asks for it fails if the code under test starts a process for real (0.2.19, Monday list item 12's
+    follow-up; for processes what the library's `no_outside` is): subprocess.Popen (a class still, so a class made of
+    it can be made) and what it starts with (_winapi.CreateProcess on Windows, the fork_exec elsewhere), os.system,
+    os.startfile, os.spawn*, os.exec* and os.posix_spawn*, each refused with `Reached` and noted; and the test fails
+    at its end if something caught the refusal all the same. It bites where the code looks the names up when it runs
+    (`subprocess.run` does); yields the starts refused, so the guard's own test can clear what it started on purpose.
+    Its stand-ins are its own, apart from the test's monkeypatch: a test's monkeypatch.undo() leaves them in place."""
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        reached = yield from _refusing(monkeypatch)
+    assert not reached, f"the test started a process for real: {reached}"
+
+
+def _refusing(monkeypatch):
+    import subprocess
+
+    reached: list[str] = []
+
+    def refuse(what):
+        def stand_in(*args, **kwargs):
+            reached.append(f"{what} {args[:1]!r}"[:300])
+            raise Reached(f"the test started a process for real ({what}): give the code a stand-in")
+        return stand_in
+
+    class Refused(subprocess.Popen):
+        def __init__(self, *args, **kwargs):  # refused before anything is started
+            refuse("subprocess.Popen")(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", Refused)
+    if os.name == "nt":
+        import _winapi
+
+        monkeypatch.setattr(_winapi, "CreateProcess", refuse("_winapi.CreateProcess"))
+    else:
+        import _posixsubprocess
+
+        monkeypatch.setattr(_posixsubprocess, "fork_exec", refuse("_posixsubprocess.fork_exec"))
+        if hasattr(subprocess, "_fork_exec"):
+            monkeypatch.setattr(subprocess, "_fork_exec", refuse("subprocess._fork_exec"))
+    for name in ("system", "startfile", "spawnv", "spawnve", "spawnvp", "spawnvpe", "execv", "execve", "posix_spawn",
+                 "posix_spawnp"):
+        if hasattr(os, name):
+            monkeypatch.setattr(os, name, refuse(f"os.{name}"))
+    yield reached
+    return reached

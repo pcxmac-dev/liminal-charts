@@ -5,9 +5,12 @@ import re
 from datetime import datetime, timezone
 
 import pandas as pd
+import pytest
 
 from liminal_libs import collector, provenance
 from liminal_libs.storage import Store
+
+from .conftest import REAL_CODE_VERSION
 
 
 def _ticks(store, source="alpaca", ticker="BTCUSD"):
@@ -19,8 +22,24 @@ def _ticks(store, source="alpaca", ticker="BTCUSD"):
     return base
 
 
-def test_code_version_names_the_commit():
-    assert re.fullmatch(r"[0-9a-f]{12}(\+dirty)?|liminal .+", provenance.code_version())
+@pytest.mark.usefixtures("no_process")
+def test_code_version_names_the_commit(monkeypatch):
+    """The commit, "+dirty" if src/ has changes; the package's version where git does not answer. git is a stand-in
+    here (0.2.19: this test started it for real, on the library's checkout)."""
+    from types import SimpleNamespace
+
+    answers = {"rev-parse": "0123456789abcdef0123\n", "status": " M src/liminal_libs/x.py\n"}
+
+    def git(argv, **kwargs):
+        if answers is None:
+            raise FileNotFoundError("git")
+        return SimpleNamespace(returncode=0, stdout=next(v for k, v in answers.items() if k in argv))
+    monkeypatch.setattr(provenance.subprocess, "run", git)
+    assert REAL_CODE_VERSION.__wrapped__() == "0123456789ab+dirty"
+    answers["status"] = ""
+    assert REAL_CODE_VERSION.__wrapped__() == "0123456789ab"
+    answers = None
+    assert re.fullmatch(r"liminal .+", REAL_CODE_VERSION.__wrapped__())
 
 
 def test_bars_built_from_ticks_live_apart_with_their_derivation(store):

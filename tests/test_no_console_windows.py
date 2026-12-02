@@ -11,6 +11,8 @@ from pathlib import Path
 import liminal_charts
 from liminal_libs import datasets, proc, proctree, provenance
 
+from .conftest import REAL_CODE_VERSION
+
 # the library's package (liminal-libs), the app's own, and the integrator's when it is installed
 ROOTS = [Path(proc.__file__).parent, Path(liminal_charts.__file__).parent]
 try:
@@ -55,10 +57,8 @@ def test_every_git_call_opens_no_window(monkeypatch, tmp_path):
     class Text(Done):
         stdout = "abc123def456\n"
     monkeypatch.setattr(provenance.subprocess, "run", lambda args, **kw: calls.append(kw) or Text())
-    provenance.code_version.cache_clear()
-    assert provenance.code_version().startswith("abc123def456")
-    assert all(c.get("creationflags", 0) == (0x08000000 if os.name == "nt" else 0) for c in calls[-2:])
-    provenance.code_version.cache_clear()
+    assert REAL_CODE_VERSION.__wrapped__().startswith("abc123def456")  # (0.2.19: the real one, unwrapped: its
+    assert all(c.get("creationflags", 0) == (0x08000000 if os.name == "nt" else 0) for c in calls[-2:])  # memory kept)
 
 
 def test_every_subprocess_start_in_the_app_says_how_its_window_is_kept_away():

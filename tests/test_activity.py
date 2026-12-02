@@ -2,6 +2,7 @@
 import calendar
 from datetime import date, datetime, timedelta, timezone
 
+import pytest
 from liminal_libs.collector import ET, sync
 from liminal_libs.config import load_settings
 from plugin_integrator_massive import TIERS
@@ -67,6 +68,7 @@ def test_log_tail_reads_only_the_end(tmp_path):
     assert act.log_tail(tmp_path / "missing.log") == []
 
 
+@pytest.mark.usefixtures("no_process")  # 0.2.19: its derivation's code version started git (conftest)
 def test_sync_reports_the_symbol_it_is_working_on_and_its_request_cost(store):
     store.watch_spec("fake", resolve("IXIC"))
     seen, lines = [], []

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+import pytest
 from liminal_libs import collector
 from liminal_libs.collector import ET, sync
 from plugin_integrator_massive import TIERS
@@ -343,6 +344,7 @@ def test_one_symbols_refusal_leaves_the_class_entitlement_alone(store):
     assert store.entitlement("fake", "stock", "second") is True  # not cleared for every stock by one refusal
 
 
+@pytest.mark.usefixtures("no_process")  # 0.2.19: after its monkeypatch.undo() the rebuild's code version asked git
 def test_a_build_that_fails_keeps_the_dirty_mark(store, monkeypatch):
     import pytest
 

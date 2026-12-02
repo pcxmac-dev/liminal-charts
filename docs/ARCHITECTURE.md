@@ -1402,6 +1402,30 @@ Monday list item 12: tests that write the user's real environment. Tests only: t
   registry's own way in is refused: kept in the process, nothing reached; with the guard taken out it fails, nothing
   written).
 
+### Its tests start no process (0.2.19, 2026-12-01, provisional)
+
+Monday list item 12's follow-up (the library's 1.112.5 did the same for its own suite). Tests only: the app's own code
+did not change. A full run on 2026-12-01 under an audit hook that refused every process start (Windows' process
+creation, os.system, os.startfile, spawn and exec, ctypes' process functions) found two kinds, both git:
+
+- **A derived result's code version** (tests/conftest.py, `_no_git_for_provenance`, every test, as the library's
+  suite has). A derivation records the code that computed it (`liminal_libs.provenance.code_version`: `git rev-parse`
+  and `git status` on the library's own checkout, asked once a process), so the first test of a run to record one
+  (test_activity's sync, or test_open_findings' recorder, by the order) started git twice. A test's code version is a
+  stand-in's ("test"), put in place apart from the test's own monkeypatch: test_review_fetcher's failing build
+  undoes its monkeypatch half way, and its rebuild then asked git (hidden in the first run by the once-a-process
+  memory). test_provenance and test_no_console_windows read the real one, git stood in for (`REAL_CODE_VERSION`).
+- **The dataset test's repository** (tests/test_datasets.py, `_StandInGit`): the test made a git repository with git
+  (init, config, add, commit) and the library read it with git (log, show, checkout). The library's reader
+  (`datasets._git`) is given a stand-in repository now, which answers as git would what the reader asks, and fails
+  the test on anything else.
+- `no_process` (tests/conftest.py): a test that asks for it fails if the code under test starts a process for real
+  (subprocess.Popen, a class still; Windows' CreateProcess or the fork elsewhere; os.system, startfile, spawn*,
+  exec*, posix_spawn*), with `Reached`, an AssertionError, and again at its end if something caught it.
+- Tests: tests/test_no_process.py (a derivation recorded starts no git; the guard refuses and notes each way a
+  process starts); the two tests that started git and the dataset test run under `no_process`. Each fix taken out
+  fails its test, nothing started.
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning
