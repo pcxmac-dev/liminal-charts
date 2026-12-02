@@ -1453,10 +1453,19 @@ The three gaps 0.2.17 (the two gaps patch, on liminal-libs 1.112.2) saw and did 
   408 Request Timeout, the connection closed and nothing read after (the thread is not held a second time).
 - **The front's `_send` is gone** (gui/front.py): nothing called it (the front answers with `web.send_json` and the
   library's refusals). The data API's own `_send` stays: it is used.
-- The library's floor is 1.112.6 (`read_body`, re-exported by gui/web.py).
+- **A Content-Length of thousands of digits** (gui/front.py, the UI preferences' check): `int(raw)` raised for more
+  than 4,300 digits and the handler ended with no answer. It asks the library's `web.content_length` now, as drain and
+  read_body do: 5,000 nines are too large (400 here, as before for too large), and 4,301 zeros then a 5 are 5.
+- **A request's head comes within 10 s** (gui/front.py and gui/server.py: their handlers are the library's
+  `web.HeadTimeout` first): a client that sent part of a request line or headers, then nothing, held a thread for as
+  long as it kept its connection open; now it is closed after `web.HEAD_SECONDS` (10 s), nothing answered. The
+  timeout is taken off once the headers are read: a body keeps read_body's 5 s, an event stream stays open.
+- The library's floor is 1.112.6 (`read_body`, `content_length`, `HeadTimeout`, re-exported by gui/web.py).
 - Tests: tests/test_integrator_login.py (the data API's 411, 400 and 413, each with the body read after the answer and
   nothing made of it; a body too slow, 408), tests/test_front.py (a body too slow through the front, to the UI's
-  preferences, a database plugin's form and the integrator: 408; the front has no `_send`), conftest's `too_slow`.
+  preferences, a database plugin's form and the integrator: 408; the front has no `_send`; a length of 4,302 and of
+  5,000 digits to the UI's preferences, answered; a stalled head to the front and to the data API, closed in its
+  time), conftest's `too_slow`.
   Taken out once each, the data API's, the UI's and the form's use of `read_body`, and the removal of `_send`, each
   fail their tests.
 

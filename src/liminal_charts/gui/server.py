@@ -2119,7 +2119,7 @@ def make_handler(app: ChartApp, port_ref: list[int]):
         none here (its front holds the charts' login)."""
         return app.mode == "fetcher" and getattr(app.frame, "NAME", "") == "integrator" and app.frame.inherits_login()
 
-    class Handler(BaseHTTPRequestHandler):
+    class Handler(web.HeadTimeout, BaseHTTPRequestHandler):  # its line and headers in 10 s (0.2.22)
         server_version = "massive-chart"
 
         def _login_route(self, method: str) -> bool:

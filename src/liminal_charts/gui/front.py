@@ -271,7 +271,7 @@ def make_front_handler(front: Front):
     """The front's requests: the page's files from here, /api/ passed on to the integrator, /login/ to the
     login held here. The page is the chart's (a profile's: the login page first without one)."""
 
-    class Handler(BaseHTTPRequestHandler):
+    class Handler(web.HeadTimeout, BaseHTTPRequestHandler):  # its line and headers in 10 s (0.2.22)
         server_version = "liminal-front"
 
         def log_message(self, fmt, *args):  # keep the console quiet
@@ -385,7 +385,8 @@ def make_front_handler(front: Front):
             import json
 
             raw = self.headers.get("Content-Length") or "0"
-            if method not in ("GET", "POST") or not raw.isdecimal() or int(raw) > web.MAX_BODY:
+            length = web.content_length(raw)  # (0.2.22: a length of 4,301 digits no longer raises)
+            if method not in ("GET", "POST") or length is None or length > web.MAX_BODY:
                 # (refused as every refusal is: its body read before the answer, or after it, web.refuse_json, 0.2.17)
                 status = HTTPStatus.BAD_REQUEST if method in ("GET", "POST") else HTTPStatus.METHOD_NOT_ALLOWED
                 return web.refuse_json(self, {"error": "the UI's preferences are read with GET and set with POST "

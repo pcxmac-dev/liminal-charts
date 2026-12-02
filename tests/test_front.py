@@ -676,3 +676,61 @@ def test_the_fronts_own_send_helper_is_gone():
     """0.2.22: the front's handler had a `_send` that nothing called (the integrator's server keeps its own, used)."""
     front = SimpleNamespace(name="charts")
     assert not hasattr(make_front_handler(front), "_send")
+
+
+@pytest.mark.parametrize("head, status", [("Content-Length: " + "0" * 4301 + "5", 200),
+                                          ("Content-Length: " + "9" * 5000, 400)], ids=["zeros", "nines"])
+def test_the_ui_preferences_take_a_length_of_thousands_of_digits_and_answer(tmp_path, unread_after_the_answer, head,
+                                                                           status):
+    """0.2.22: the UI's preferences read a Content-Length with int(), which raises for more than 4,300 digits: the
+    handler ended with no answer. web.content_length counts the digits first: leading zeros aside it is its value (a
+    GET's 5, answered), and 5,000 nines are refused as too large, 400, the body read after the answer."""
+    front = Front(tmp_path / "liminal.db", log=lambda m: None)
+    try:
+        got, body, left = unread_after_the_answer(make_front_handler(front), "/api/ui", "GET", head=head, late=b"hello",
+                                                  headers=WRITE)
+    finally:
+        front.close()
+    assert got == status, body
+    if status == 400:
+        assert "set with POST" in json.loads(body)["error"] and left == [b""]
+
+
+@pytest.mark.parametrize("which", ["front", "data-api"])
+def test_a_request_whose_head_stalls_is_closed_within_its_time(tmp_path, monkeypatch, which):
+    """0.2.22: the front's handler and the data API's read a request's line and headers with no time limit, so a
+    client that sent part of them, then nothing, held a thread for as long as it kept its connection open. Both are
+    the library's HeadTimeout now (web.HEAD_SECONDS, 10 s; 0.3 s here): the connection is closed, nothing answered."""
+    import socket
+
+    from liminal_libs.storage import Store
+    from liminal_charts.gui import server as server_mod
+
+    monkeypatch.setattr(web.HeadTimeout, "timeout", 0.3)
+    store = front = None
+    if which == "front":
+        front = Front(tmp_path / "liminal.db", log=lambda m: None)
+        handler = make_front_handler(front)
+    else:
+        store = Store(tmp_path / "m.db", check_same_thread=False)
+        handler = server_mod.make_handler(server_mod.ChartApp(store), [0])
+    assert issubclass(handler, web.HeadTimeout)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        with socket.create_connection(("127.0.0.1", httpd.server_address[1]), timeout=10) as client:
+            began = time.monotonic()
+            client.sendall(b"GET /api/ui HTTP/1.1\r\nHost: 127.0.0.1\r\n")  # no blank line: the head never ends
+            try:
+                got = client.recv(65536)
+            except (ConnectionResetError, ConnectionAbortedError):
+                got = b""
+            took = time.monotonic() - began
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        if front is not None:
+            front.close()
+        if store is not None:
+            store.close()
+    assert got == b"" and took < 5, (got, took)
