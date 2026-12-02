@@ -1426,6 +1426,16 @@ creation, os.system, os.startfile, spawn and exec, ctypes' process functions) fo
   process starts); the two tests that started git and the dataset test run under `no_process`. Each fix taken out
   fails its test, nothing started.
 
+### The login extra is liminal-xiu (0.2.20, 2026-12-02)
+
+The login app's distribution is liminal-xiu since its 0.21.0 (it was liminal-login; the repository is
+pcxmac-dev/liminal-xiu, and the module `liminal_login`, the `liminal-login` command and port 8795 keep their names).
+pip refuses a direct reference whose name is not the one the package itself declares, so `pip install .[login]`
+failed with the old name. pyproject.toml's `login` extra is now
+`liminal-xiu @ git+https://github.com/pcxmac-dev/liminal-xiu@main`; nothing the app imports changes. A virtual
+environment holding liminal-login: `pip uninstall liminal-login`, then `pip install -e <the liminal-xiu checkout>`.
+- Tests: tests/test_login_extra.py (the extra names liminal-xiu from its repository, and no extra names liminal-login).
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

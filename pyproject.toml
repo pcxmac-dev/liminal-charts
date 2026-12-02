@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "liminal-charts"
-version = "0.2.19"
+version = "0.2.20"
 description = "The Liminal chart app: the chart page and its data views, served by a front that funnels every request to the fetcher (liminal-integrator), on liminal-libs."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,7 +18,9 @@ dependencies = [
 dev = ["pytest>=8"]
 # the fetcher, released on its own (the app's pages get their data through it)
 integrator = ["liminal-integrator @ git+https://github.com/pcxmac-dev/liminal-integrator@release/0.2.0"]  # 1.4.0: --plugins, --name
-login = ["liminal-login @ git+https://github.com/pcxmac-dev/liminal-login@main"]  # the login app the front binds (sign in, your keys)
+# the login app the front binds (sign in, your keys): the distribution liminal-xiu since its 0.21.0 (the module is
+# still liminal_login); pip refuses a direct reference whose name is not the one the package itself declares
+login = ["liminal-xiu @ git+https://github.com/pcxmac-dev/liminal-xiu@main"]
 # the plugins released on their own, from their tags (docs/ARCHITECTURE.md: Providers are plugins)
 plugins = [
     "plugin-integrator-cboe @ git+https://github.com/pcxmac-dev/plugin-integrator-cboe@release/0.2.0",
