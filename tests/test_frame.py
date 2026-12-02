@@ -3,6 +3,7 @@ routes the data API leaves to its frame (the integrator's databases)."""
 from __future__ import annotations
 
 import json
+import os
 import threading
 from dataclasses import replace
 from http import HTTPStatus
@@ -89,6 +90,33 @@ class Asked(Refused):
 
     def answer(self):
         return {"error": self.reason, "accept": self.accept}
+
+
+def test_a_setting_saved_with_no_login_given_stays_in_the_process_never_in_this_users_registry(monkeypatch):
+    """0.2.18 (Monday list item 12): the charts app given no login holds the user's environment, and the Plugins view
+    saves a plan or a key as one of the user's environment variables (ChartApp._save_variable); on Windows both keep it
+    in this user's Environment key in the registry. In a test it stays in this process's environment, which the test's
+    end undoes (conftest's _nothing_kept_in_this_users_environment). The registry's way in is stood in here by one that
+    notes each key opened and refuses it, so nothing is written either way: without the guard the save is refused and
+    this test fails."""
+    frame = ChartsApp(log=lambda m: None)  # no login given: the user's environment
+    assert isinstance(frame.login, EnvironmentLogin)
+    opened: list[str] = []
+    if os.name == "nt":
+        import winreg
+
+        def refuse(key, sub_key, *args, **kwargs):
+            opened.append(str(sub_key))
+            raise OSError("the test opened this user's registry for real")
+        monkeypatch.setattr(winreg, "OpenKey", refuse)
+    frame.login.save("LIMINAL_TEST_KEPT_NOWHERE", "x")
+    assert os.environ.get("LIMINAL_TEST_KEPT_NOWHERE") == "x"
+    frame.login.save("LIMINAL_TEST_KEPT_NOWHERE", None)
+    if os.name == "nt":  # the Plugins view's own way (off Windows it is refused: no user environment to keep it in)
+        ChartApp._save_variable(None, "LIMINAL_TEST_KEPT_NOWHERE", "y")
+        assert os.environ.get("LIMINAL_TEST_KEPT_NOWHERE") == "y"
+        ChartApp._save_variable(None, "LIMINAL_TEST_KEPT_NOWHERE", None)
+    assert "LIMINAL_TEST_KEPT_NOWHERE" not in os.environ and opened == []
 
 
 def test_the_data_api_leaves_the_routes_it_does_not_answer_to_its_frame(tmp_path):

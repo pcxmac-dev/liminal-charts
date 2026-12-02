@@ -1385,6 +1385,23 @@ The two gaps liminal-libs 1.112.1's report left seen and not changed, on the use
   503, the same way), conftest's `unread_after_the_answer`. Taken out once each, the 7 pieces each fail one of them;
   so do the library's `by_length` in `forward` and in the frame's writes, each taken out.
 
+### Its tests keep nothing in the user's environment (0.2.18, 2026-12-01, provisional)
+
+Monday list item 12: tests that write the user's real environment. Tests only: the app's own code did not change.
+
+- **A setting a test saves stays in the process** (tests/conftest.py, `_nothing_kept_in_this_users_environment`, every
+  test; the platform's suite has had its own since 2026-11-26). The charts app given no login holds the user's
+  environment (EnvironmentLogin), and the Plugins view saves a plan or a key as one of the user's environment
+  variables (`set_plan`, `set_key`: `_save_variable`, `config.save_user_variable`); on Windows both write this user's
+  Environment key in the registry, and only the tests of `set_plan` stood in for `_save_variable`, each its own. In a
+  test such a save is kept in this process's environment and undone at the test's end; a stand-in registry is written
+  as before, and off Windows nothing changes. A full run on 2026-12-01 under an audit hook that refused every write
+  outside the tests' own folders (the registry, files, the real data folders, the apps' ports) found none; the guard
+  keeps it so for the tests to come.
+- Tests: tests/test_frame.py (a setting saved through the app's login and through `_save_variable` while the
+  registry's own way in is refused: kept in the process, nothing reached; with the guard taken out it fails, nothing
+  written).
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

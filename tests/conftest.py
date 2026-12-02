@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import socket
 import threading
 from datetime import date
@@ -50,6 +51,33 @@ def no_saved_keys(monkeypatch):
     monkeypatch.setattr(config, "saved_user_keys", lambda: {})
     for name in variables():
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _nothing_kept_in_this_users_environment(monkeypatch):
+    """Every test (0.2.18, Monday list item 12; the platform's suite has had its own since 2026-11-26, when two
+    stand-in plugins' grants were found in the user's real environment): the charts app given no login holds the
+    user's environment (EnvironmentLogin), and the Plugins view saves a plan or a key as one of the user's environment
+    variables (ChartApp.set_plan, set_key: config.save_user_variable); on Windows both keep it in this user's
+    Environment key in the registry (liminal_libs.config.UserEnvironment.save), so a test that saved one there would
+    write this user's real variables (the tests of set_plan stand in for _save_variable, each its own). In a test it
+    is kept in this process's environment alone, and that is undone when the test ends. A stand-in registry a test
+    hands the code is written as before, and off Windows nothing changes."""
+    if os.name != "nt":
+        return
+    from liminal_libs import config
+
+    save = config.UserEnvironment.save
+
+    def kept_here(self, name, value):
+        if not self.real:
+            return save(self, name, value)  # a test's stand-in registry
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+    monkeypatch.setattr(config.UserEnvironment, "save", kept_here)
 
 
 @pytest.fixture(autouse=True)
