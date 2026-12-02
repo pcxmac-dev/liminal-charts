@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import socket
 import threading
+import time
 from datetime import date
 from http.server import ThreadingHTTPServer
 from typing import Iterator
@@ -10,6 +11,7 @@ from typing import Iterator
 import pytest
 
 from liminal_libs import live, provenance
+from liminal_libs import web as _libs_web
 from liminal_libs.errors import NotEntitled
 from liminal_libs.models import Exchange, Instrument, country
 from liminal_libs.sources.base import DataSource
@@ -461,6 +463,39 @@ def unread_after_the_answer():
             server.shutdown()
             server.server_close()
         return status, body, left
+    return ask
+
+
+@pytest.fixture
+def too_slow(monkeypatch):
+    """ask(handler_class, path, headers=None) -> (status, body, seconds): a write to a server of `handler_class` (in a
+    thread, port 0) that says 10 bytes and sends 3, then nothing, its connection kept open; the library's time for a
+    body (web.LINGER_SECONDS) is 0.3 s here. Returns the answer's status and body (bytes), and how long it took to
+    come (0.2.22: a body that is used comes whole within that time, or is refused 408, web.read_body)."""
+    monkeypatch.setattr(_libs_web, "LINGER_SECONDS", 0.3)
+
+    def ask(handler_class, path: str, headers: dict | None = None) -> tuple[int, bytes, float]:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_class)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        lines = {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json", "Content-Length": "10",
+                 **(headers or {})}
+        client = socket.create_connection(("127.0.0.1", port), timeout=10)
+        answer = client.makefile("rb")
+        try:
+            began = time.monotonic()
+            client.sendall((f"POST {path} HTTP/1.1\r\n" + "".join(f"{name}: {value}\r\n" for name, value in
+                                                                  lines.items()) + "\r\n").encode() + b"abc")
+            status, size = int(answer.readline().split()[1]), 0
+            while line := answer.readline().strip():
+                name, _, value = line.decode("latin-1").partition(":")
+                size = int(value) if name.lower() == "content-length" else size
+            return status, answer.read(size), time.monotonic() - began
+        finally:
+            answer.close()
+            client.close()
+            server.shutdown()
+            server.server_close()
     return ask
 
 

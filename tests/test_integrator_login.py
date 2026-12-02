@@ -11,6 +11,9 @@ import json
 import threading
 from dataclasses import replace
 
+import pytest
+
+from liminal_libs import web
 from liminal_libs.apps import App, EnvironmentLogin
 from liminal_libs.config import load_settings
 from liminal_libs.storage import Store
@@ -188,3 +191,40 @@ def test_the_data_apis_refusals_read_a_body_after_the_answer(tmp_path, unread_af
         assert (got, json.loads(body), left) == (503, said, [b""])
     finally:
         store.close()
+
+
+WRITE = {"X-Liminal-Charts": "1"}
+
+
+@pytest.mark.parametrize("head, late, status, said", [
+    ("Transfer-Encoding: chunked", b"2\r\n{}\r\n0\r\n\r\n", 411, "Content-Length required"),
+    ("Content-Length: -5", b"{}", 400, "bad Content-Length"),
+    ("Content-Length: 65", b"x" * 65, 413, "request too large")], ids=["chunked", "no-length", "too-large"])
+def test_the_data_apis_body_refusals_are_the_librarys_and_read_the_body_after_the_answer(
+        tmp_path, monkeypatch, unread_after_the_answer, head, late, status, said):
+    """0.2.22: the data API read a write's body itself. One sent by chunks it read as no body at all ({}: a layout made
+    of nothing), and its own 400 (a Content-Length that is no length) and 413 (over MAX_BODY: 64 here) answered with the
+    body unread, which Windows resets the connection over (the answer may be lost). They are the library's refusals
+    now (web.read_body): by chunks 411, and each read after the answer until the client's end. In order, with no race
+    (conftest's unread_after_the_answer)."""
+    monkeypatch.setattr(web, "MAX_BODY", 64)
+    store = Store(tmp_path / "m.db", check_same_thread=False)
+    try:
+        handler = server.make_handler(server.ChartApp(store), [0])
+        got, body, left = unread_after_the_answer(handler, "/api/layouts", head=head, late=late, headers=WRITE)
+        assert (got, json.loads(body), left) == (status, {"error": said}, [b""])
+        assert store.list_layouts() == []  # nothing made of it
+    finally:
+        store.close()
+
+
+def test_the_data_apis_write_whose_body_comes_too_slowly_is_refused_408(tmp_path, too_slow):
+    """0.2.22: a body the data API uses was read with no time limit, so a client that said 10 bytes and sent 3, then
+    nothing, held a handler's thread for as long as it kept its connection open. It comes whole within the library's
+    time (web.LINGER_SECONDS, 0.3 s here: web.read_body) or is refused, 408, and the connection closed."""
+    store = Store(tmp_path / "m.db", check_same_thread=False)
+    try:
+        got, body, took = too_slow(server.make_handler(server.ChartApp(store), [0]), "/api/layouts", WRITE)
+    finally:
+        store.close()
+    assert (got, json.loads(body)) == (408, {"error": "the body did not come within 0.3 s"}) and took < 5

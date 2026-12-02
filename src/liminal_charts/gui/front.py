@@ -278,9 +278,6 @@ def make_front_handler(front: Front):
             pass
 
         # what the integrator's server checks and sends the same way is shared (web.py)
-        def _send(self, status: int, body: bytes, ctype: str, headers: list[tuple[str, str]] | None = None) -> None:
-            web.send(self, status, body, ctype, headers)
-
         def _json(self, data, status: int = 200) -> None:
             web.send_json(self, data, status)
 
@@ -348,10 +345,13 @@ def make_front_handler(front: Front):
             share, port, credentials, forget) refused, 409 "change this on the platform's Databases section" with the
             platform's page for it, nothing passed on; a test, or anything not a change, passed on to the integrator
             with the body as it came."""
-            raw = self.headers.get("Content-Length") or "0"
-            if method != "POST" or not raw.isdecimal() or int(raw) > web.MAX_BODY:
-                return self._proxy(method)  # the integrator's to answer (forward refuses a bad length itself)
-            data = self.rfile.read(int(raw)) if int(raw) else b""
+            if method != "POST":
+                return self._proxy(method)  # the integrator's to answer
+            # by its length within its time, or refused as forward would (web.read_body, 0.2.22): by chunks 411, a bad
+            # length 400, too large 413, read after the answer; too slow to come, 408, the connection closed
+            data = web.read_body(self)
+            if data is None:
+                return
             try:
                 body = json.loads(data or b"{}")
             except ValueError:
@@ -390,12 +390,17 @@ def make_front_handler(front: Front):
                 status = HTTPStatus.BAD_REQUEST if method in ("GET", "POST") else HTTPStatus.METHOD_NOT_ALLOWED
                 return web.refuse_json(self, {"error": "the UI's preferences are read with GET and set with POST "
                                                        "{\"theme\": name}"}, status)
-            if not web.by_length(self):  # a body by chunks: refused (411), read after the answer (0.2.17)
-                return
+            if method == "GET":
+                if not web.by_length(self):  # a body by chunks: refused (411), read after the answer (0.2.17)
+                    return
+            else:  # by its length within its time (web.read_body, 0.2.22): too slow to come, 408, the connection closed
+                data = web.read_body(self)
+                if data is None:
+                    return
             try:
                 if method == "GET":
                     return self._json(web.ui_preferences())
-                return self._json(web.save_ui(json.loads(self.rfile.read(int(raw)) or b"{}")))
+                return self._json(web.save_ui(json.loads(data or b"{}")))
             except ValueError as e:  # not JSON, not a theme
                 return self._json({"error": f"bad request: {e}"}, HTTPStatus.BAD_REQUEST)
             except Exception as e:  # noqa: BLE001 - answered, not dropped: the file unwritable, unreadable

@@ -1436,6 +1436,30 @@ failed with the old name. pyproject.toml's `login` extra is now
 environment holding liminal-login: `pip uninstall liminal-login`, then `pip install -e <the liminal-xiu checkout>`.
 - Tests: tests/test_login_extra.py (the extra names liminal-xiu from its repository, and no extra names liminal-login).
 
+### The later patch: the data API's bodies, a used body's time, the front's _send (0.2.22, 2026-12-02, provisional)
+
+The three gaps 0.2.17 (the two gaps patch, on liminal-libs 1.112.2) saw and did not change.
+
+- **The data API reads its writes' bodies with the library** (gui/server.py, `_write`: `web.read_body`, liminal-libs
+  1.112.6). It read a body itself: one sent by chunks (a Transfer-Encoding, no length) as no body at all (`{}`), and
+  its own 400 (a Content-Length that is no length) and 413 (over MAX_BODY) answered with the body unread, which
+  Windows resets the connection over (the answer may be lost). They are the library's refusals now: by chunks 411,
+  a bad length 400, too large 413, each read after the answer (10 MiB and 5 s at the most) and the connection closed.
+  A DELETE's body is read too, and dropped. The integrator serves the data API, so it has them with this release.
+- **A used body comes within a time** (`web.read_body`): the bodies the data API and the front use (the UI's
+  preferences, a database plugin's form, and everything the front passes on through the library's `forward`) were
+  read with no time limit, so a client that said a length and sent less held a handler's thread for as long as it
+  kept its connection open. Each comes whole within 5 s (`LINGER_SECONDS`, the refusals' own time), or is refused,
+  408 Request Timeout, the connection closed and nothing read after (the thread is not held a second time).
+- **The front's `_send` is gone** (gui/front.py): nothing called it (the front answers with `web.send_json` and the
+  library's refusals). The data API's own `_send` stays: it is used.
+- The library's floor is 1.112.6 (`read_body`, re-exported by gui/web.py).
+- Tests: tests/test_integrator_login.py (the data API's 411, 400 and 413, each with the body read after the answer and
+  nothing made of it; a body too slow, 408), tests/test_front.py (a body too slow through the front, to the UI's
+  preferences, a database plugin's form and the integrator: 408; the front has no `_send`), conftest's `too_slow`.
+  Taken out once each, the data API's, the UI's and the form's use of `read_body`, and the removal of `_send`, each
+  fail their tests.
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

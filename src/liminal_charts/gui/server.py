@@ -2211,14 +2211,14 @@ def make_handler(app: ChartApp, port_ref: list[int]):
                 # its body read and dropped before the answer, or after it when it cannot be (web.refuse, 0.2.17): left
                 # unread, Windows resets the connection and the 403 is lost
                 return web.refuse(self, HTTPStatus.FORBIDDEN, b"missing request header")
-            raw_length = self.headers.get("Content-Length") or "0"
-            length = int(raw_length) if raw_length.isdecimal() else -1  # not a size: refused, never read
-            if length < 0:
-                return self._json({"error": "bad Content-Length"}, HTTPStatus.BAD_REQUEST)
-            if length > MAX_BODY:
-                return self._json({"error": "request too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            # the library's (web.read_body, 0.2.22): by chunks 411 (it was read as {}), a bad length 400, too large 413,
+            # each read after the answer, which until then left the body unread; a body too slow to come, 408, the
+            # connection closed. A DELETE's body is read too, and dropped
+            data = web.read_body(self)
+            if data is None:
+                return
             try:
-                body = json.loads(self.rfile.read(length) or b"{}") if method != "DELETE" else {}
+                body = json.loads(data or b"{}") if method != "DELETE" else {}
                 if not isinstance(body, dict):
                     raise ValueError("body must be a JSON object")
                 if urlparse(self.path).path == web.UI_PATH and method == "POST":  # the machine's, not a profile's (web.py)

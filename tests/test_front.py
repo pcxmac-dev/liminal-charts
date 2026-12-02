@@ -652,3 +652,27 @@ def test_a_body_by_chunks_through_the_front_is_refused_and_read_after_the_answer
     else:
         said = "the integrator is not running" if case == "no-integrator" else "has no login here"
         assert said in json.loads(body)["error"]
+
+
+@pytest.mark.parametrize("path", ["/api/ui", "/api/databases/instances", "/api/requests"],
+                         ids=["ui", "instances", "passed-on"])
+def test_a_body_that_comes_too_slowly_through_the_front_is_refused_408(tmp_path, monkeypatch, upstream, too_slow,
+                                                                        path):
+    """0.2.22: the bodies the front reads itself (the UI's preferences, a database plugin's form) and the ones it
+    passes on (the library's forward) were read with no time limit, so a client that said 10 bytes and sent 3, then
+    nothing, held the front's thread for as long as it kept its connection open. Each comes whole within the library's
+    time (web.LINGER_SECONDS, 0.3 s here: web.read_body) or is refused, 408, the connection closed, nothing passed
+    on."""
+    monkeypatch.setenv("LIMINAL_FETCHER_PORT", str(upstream.server_address[1]))
+    front = Front(tmp_path / "liminal.db", log=lambda m: None)
+    try:
+        got, body, took = too_slow(make_front_handler(front), path, WRITE)
+    finally:
+        front.close()
+    assert (got, json.loads(body)) == (408, {"error": "the body did not come within 0.3 s"}) and took < 5
+
+
+def test_the_fronts_own_send_helper_is_gone():
+    """0.2.22: the front's handler had a `_send` that nothing called (the integrator's server keeps its own, used)."""
+    front = SimpleNamespace(name="charts")
+    assert not hasattr(make_front_handler(front), "_send")
