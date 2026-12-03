@@ -229,7 +229,9 @@ def test_the_summary_seeks_and_counts_only_when_asked(store):
     conn.set_trace_callback(seen.append)
     s = store.summary()
     conn.set_trace_callback(None)
-    assert not [q for q in seen if "COUNT(" in q or "GROUP BY" in q]
+    # No count or grouping over the bars. The change log (`changes`, pruned to its few days) is grouped by
+    # liminal-libs 1.113.0's series listing, which reads it in place of a seek per series.
+    assert not [q for q in seen if ("COUNT(" in q or "GROUP BY" in q) and "FROM changes" not in q]
     assert s["bars"] == [("massive", "minute", 1, 2, None, _ms("2026-10-19 09:30"), _ms("2026-10-20 09:39"))]
     assert store.summary(counts=True)["bars"][0][4] == 40
 

@@ -1469,7 +1469,7 @@ The three gaps 0.2.17 (the two gaps patch, on liminal-libs 1.112.2) saw and did 
   Taken out once each, the data API's, the UI's and the form's use of `read_body`, and the removal of `_send`, each
   fail their tests.
 
-### The keeper's tests by order, not time (0.2.23, 2026-12-02, provisional)
+### The keeper's tests by order, not time (0.2.23, 2026-12-03)
 
 The failed-tasks log (2026-11-24): `test_mongo_host::test_the_keeper_ends_when_the_server_is_gone...` failed on CI
 windows-3.12, a real 0.05 s look against a real 0.1 s grace. That test has run on a stand-in clock since cf60fa8
@@ -1484,10 +1484,11 @@ runs). Tests only: the app's own code did not change.
 - Proof: under a pytest plugin that refuses a real timer, a timed Event wait and sleep, the old test fails
   ("a threading.Timer started") and both keeper tests now pass.
 - **The review's nits** (the same test): its stand-in stop is like a real Event (`is_set` is True once a wait has said
-  the clients are gone, and stays so); a third wait fails with a message ("the keeper waited again after its clients
-  were gone") rather than a bare StopIteration; `KEEP_SECONDS` is set to 0.25 in the test, so a look's length read
+  the clients are gone, and stays so); a third wait failed with a message ("the keeper waited again after its clients
+  were gone") rather than a bare StopIteration (replaced by the second review's guard below); `KEEP_SECONDS` is set to 0.25 in the test, so a look's length read
   at import (the 1.87.0 regression that 1.88.1 fixed) fails it; and `keep` gets stand-ins for `started_of` and
-  `alive`, so the started pid is never looked up on the machine. Each was checked against a copy of the test with that change undone: a
+  `alive`, so the started pid is never looked up on the machine. Each was checked against a copy of the test with
+  that change undone: a
   `keep` that also asks `is_set` after a True wait passes the test and fails the undone copy; a `keep` that never
   ends fails both, with the message here and a bare StopIteration there; a fixed 5.0 look fails the test and passes
   the undone copy; under a plugin that refuses `proc.started`, the test passes and the undone copy fails.
@@ -1496,6 +1497,10 @@ runs). Tests only: the app's own code did not change.
   at the 1000th wait with a message ("the keeper never ended"), as the sibling's `< 1000` guard does. Checked: a
   `keep` that waits once more after a True wait (it ends under a real Event) passes the test and fails the copy
   before this change; a `keep` that never ends fails the test with that message.
+- **With liminal-libs 1.113.0** (tests/test_review_storage.py, `test_the_summary_seeks_and_counts_only_when_asked`):
+  1.113.0's series listing groups the change log (`changes`, pruned to its few days) in place of a seek per series,
+  so the test's "no COUNT or GROUP BY" now leaves out a query on `changes`; a count or grouping over the bars still
+  fails it (checked: a `GROUP BY` over `bars` put into the summary fails the test, on 1.113.0).
 
 ## State (2026-10-24)
 
