@@ -25,4 +25,6 @@ jobs:
         env:
           # Set with: gh secret set MASSIVE_API_KEY -R pcxmac-dev/liminal-charts
           MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
-        run: python fetch_prev_close.py "${{ inputs.ticker || 'AAPL' }}"
+          # the input reaches the shell as a variable, never as code
+          TICKER: ${{ inputs.ticker || 'AAPL' }}
+        run: python fetch_prev_close.py "$TICKER"

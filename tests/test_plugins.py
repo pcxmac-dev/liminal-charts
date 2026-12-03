@@ -31,7 +31,7 @@ PACKAGED = {  # name: (its distribution's version, the contract it needs, its en
     "cboe": ("0.3.1", "2.2", "plugin_integrator_cboe"), "cboefutures": ("0.3.1", "2.2", "plugin_integrator_cboe"),
     "tiingo": ("0.3.0", "2.2", "plugin_integrator_tiingo"), "tiingofx": ("0.3.0", "2.2", "plugin_integrator_tiingo"),
     "alpaca": ("0.3.1", "2.2", "plugin_integrator_alpaca"), "boats": ("0.3.1", "2.2", "plugin_integrator_alpaca"),
-    "massive": ("0.3.1", "2.2", "plugin_integrator_massive"), "twse": ("0.3.0", "2.2", "plugin_integrator_twse"),
+    "massive": ("0.3.1", "2.2", "plugin_integrator_massive"), "twse": ("0.3.1", "2.2", "plugin_integrator_twse"),
     "b3": ("0.3.2", "2.2", "plugin_integrator_b3"),  # 0.3.2: the year index read relative to where the app runs
     "alphavantage": ("0.3.1", "2.2", "plugin_integrator_alphavantage"), "jquants": ("0.3.0", "2.2", "plugin_integrator_jquants"),
     "twelvedata": ("0.3.1", "2.2", "plugin_integrator_twelvedata")}  # 0.3.1: item 26's fixes (2026-11-24)

@@ -11,6 +11,7 @@ The API key is read from the MASSIVE_API_KEY environment variable:
   - locally:        set it in your shell / user environment
   - GitHub Actions: stored as a repository secret, injected by the workflow
 """
+import http.client
 import json
 import os
 import sys
@@ -47,7 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     except urllib.error.HTTPError as e:
         print(f"{ticker}: HTTP {e.code}: the fetch failed", file=sys.stderr)
         return 1
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
+        # only the error's kind: its text can quote the answer (a BadStatusLine holds the
+        # server's first line)
         print(f"{ticker}: the fetch failed ({type(e).__name__})", file=sys.stderr)
         return 1
 

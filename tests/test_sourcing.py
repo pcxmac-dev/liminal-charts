@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from liminal_libs import sourcing
+from liminal_libs.collector import history_floor
 from liminal_libs.config import load_settings
 from plugin_integrator_massive import TIERS
 from liminal_libs.coverage import FeedProfile, day_start_ms, plan
@@ -94,7 +95,10 @@ def test_eras_are_unique_or_common_and_go_to_who_finishes_soonest():
     seconds = [e for e in scheme.eras if e.resolution == "second"]
     assert [(e.unique, e.sources) for e in seconds] == [(True, ["massive"])]
     taiwan = [e for e in scheme.eras if e.market == "twse"]  # a market abroad: its feed's own eras, unique
-    assert [(e.asset, e.resolution, str(e.start), e.unique, e.sources) for e in taiwan] == [("stock", "day", "2010-01-04", True, ["twse"])]
+    # its era starts where its plan reaches back (TWSE 0.3.1: the OpenAPI's last days alone, D21), read
+    # from its tier so the test does not pin TWSE's plan
+    twse_floor = str(history_floor(providers()["twse"].tier, TODAY))
+    assert [(e.asset, e.resolution, str(e.start), e.unique, e.sources) for e in taiwan] == [("stock", "day", twse_floor, True, ["twse"])]
     assert [e.resolution for e in scheme.eras][:1] == ["day"] and scheme.eras[-1].resolution == "second"
     assert scheme.load["tiingo"] == 100 / 15  # 450 symbols a month: 15 a day
 

@@ -4,6 +4,7 @@ Massive's prices or volumes there would redistribute Massive's data (decision D2
 workflow is run by hand only. No request leaves this machine: urlopen is a stand-in."""
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import io
 import json
@@ -107,6 +108,13 @@ def test_a_network_failure_prints_no_detail(monkeypatch, capsys):
     assert "187.4321" not in text and "the fetch failed (URLError)" in text
 
 
+def test_a_broken_answer_prints_no_detail(monkeypatch, capsys):
+    # a non-HTTP answer: http.client's error holds the server's first line, which could be data
+    code, text = _run(monkeypatch, capsys, http.client.BadStatusLine("open=187.4321"))
+    assert code == 1
+    assert "187.4321" not in text and "the fetch failed (BadStatusLine)" in text
+
+
 def test_the_script_has_no_print_of_a_bar_field():
     """A print that reads a bar's field (bar['c'], bar.get("v"), ...) is caught in the source too."""
     src = (ROOT / "fetch_prev_close.py").read_text(encoding="utf-8")
@@ -114,13 +122,76 @@ def test_the_script_has_no_print_of_a_bar_field():
     assert not re.search(r"""\.get\(\s*['"][ohlcvnt]w?['"]""", src)
 
 
+def _workflow() -> str:
+    return (ROOT / ".github" / "workflows" / "fetch.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def _triggers(wf: str) -> set[str]:
+    """The keys of the workflow's top-level `on:` (also written "on", 'on' or true), in its block or
+    inline form (`on: push`, `on: [push, schedule]`, `on: {push: ...}`)."""
+    lines = wf.split("\n")
+    heads = [i for i, line in enumerate(lines) if re.match(r"""^(on|"on"|'on'|true)\s*:""", line)]
+    assert len(heads) == 1, f"fetch.yml needs exactly one top-level on:, found {len(heads)}"
+    i = heads[0]
+    inline = lines[i].split(":", 1)[1].split("#", 1)[0].strip()
+    if inline:  # on: push / on: [a, b] / on: {a: ..., b: ...}
+        inner = inline.strip("[]{}")
+        return {part.split(":", 1)[0].strip().strip("'\"") for part in inner.split(",") if part.strip()}
+    keys, level = set(), None
+    for line in lines[i + 1:]:
+        if line.strip() == "" or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith((" ", "\t")):  # the next top-level key: the block ended
+            break
+        indent = len(line) - len(line.lstrip(" "))
+        level = indent if level is None else level  # the trigger names' level: the first key's
+        m = re.match(r"^ +([^\s#:][^:]*):", line)
+        if indent == level:
+            assert m, f"fetch.yml: an on: entry that is not a key: {line.strip()!r}"
+            keys.add(m.group(1).strip().strip("'\""))
+    return keys
+
+
 def test_the_workflow_runs_by_hand_only():
-    wf = (ROOT / ".github" / "workflows" / "fetch.yml").read_text(encoding="utf-8")
-    triggers = wf.split("\njobs:")[0]
-    assert "workflow_dispatch:" in triggers
-    for trigger in ("schedule:", "cron:", "push:", "pull_request:"):
-        assert trigger not in triggers, f"fetch.yml must run by hand only, found {trigger!r}"
+    """Its only trigger is workflow_dispatch: any automatic one (schedule, push, workflow_run,
+    pull_request_target, repository_dispatch, ...) would print to the public log unasked."""
+    wf = _workflow()
+    assert _triggers(wf) == {"workflow_dispatch"}
     assert "python fetch_prev_close.py" in wf
+
+
+@pytest.mark.parametrize("on", [
+    "on:\n  workflow_dispatch:\n  schedule:\n    - cron: '30 21 * * 1-5'\n",
+    "on:\n  workflow_dispatch:\n  workflow_run:\n    workflows: [CI]\n",
+    "on:\n  pull_request_target:\n  workflow_dispatch:\n",
+    "\"on\":\n  repository_dispatch:\n  workflow_dispatch:\n",
+    "on: [workflow_dispatch, push]\n",
+    "on: push\n",
+    "true:\n  workflow_dispatch:\n  push:\n"])
+def test_the_trigger_check_catches_any_other_trigger(on):
+    wf = _workflow()
+    head = re.search(r"(?ms)^on:\n.*?(?=^jobs:)", wf)
+    assert head, "fetch.yml's on: block moved: update this test"
+    changed = wf[:head.start()] + on + "\n" + wf[head.end():]
+    assert _triggers(changed) != {"workflow_dispatch"}
+
+
+def test_the_workflow_puts_no_input_into_the_shell_command():
+    """`${{ ... }}` in a run: line is pasted into the script before the shell reads it: an input
+    there could inject a command (one that prints data). Inputs go through env: instead."""
+    lines = _workflow().split("\n")
+    for n, line in enumerate(lines):
+        m = re.match(r"^(\s*)(-\s+)?run:\s*(.*)$", line)
+        if not m:
+            continue
+        body = [m.group(3)]
+        indent = len(m.group(1)) + len(m.group(2) or "")
+        if m.group(3).strip().startswith(("|", ">")):  # a block: the lines indented under it
+            for more in lines[n + 1:]:
+                if more.strip() and len(more) - len(more.lstrip()) <= indent:
+                    break
+                body.append(more)
+        assert not any("${{" in b for b in body), f"fetch.yml line {n + 1}: an expression in run:"
 
 
 if __name__ == "__main__":  # pragma: no cover
