@@ -8,6 +8,9 @@ version = "0.2.23"
 description = "The Liminal chart app: the chart page and its data views, served by a front that funnels every request to the fetcher (liminal-integrator), on liminal-libs."
 readme = "README.md"
 requires-python = ">=3.10"
+# Licence: 0BSD (LICENSE; LICENSE.md lists the terms of every part, D21). No `license` field yet: PEP 639's
+# license = "0BSD" needs setuptools 77 or later, the build asks only for setuptools>=68, and no setuptools is
+# installed in the app's venv to build against.
 # the library (the stores, the plugin contract, the collector, the scheme: liminal-libs) brings the
 # data dependencies (pandas below 3.1, numpy, requests, exchange_calendars, duckdb, pymongo, plotly)
 dependencies = [
