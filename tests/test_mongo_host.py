@@ -5,7 +5,6 @@ duckdb or what ever should be controlled by the plugin"; no processes when the a
 Nothing here starts a process: the host, the keeper and the server are stand-ins."""
 from __future__ import annotations
 
-import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -83,23 +82,47 @@ def test_the_keeper_starts_the_server_for_its_clients_and_shuts_it_down_after_th
     monkeypatch.setattr(cli, "Logger", lambda path: events.append)
     monkeypatch.setattr(mongo, "binary", lambda: tmp_path / "mongod.exe")
     monkeypatch.setattr(mongo, "start", lambda data_dir, wait_s=20.0: events.append(f"started in {data_dir.name}") or 4242)
-    monkeypatch.setattr(mongo, "running", lambda timeout_ms=500: True)
+    monkeypatch.setattr(mongo, "running", lambda timeout_ms=500: events.append("pinged: answers") or True)
     monkeypatch.setattr(mongo, "stop", lambda: events.append("shut down") or True)
+    # by order, not time (the failed-tasks log, 2026-11-24: its sibling below missed a real clock on CI windows-3.12):
+    # this one let a real 0.05 s timer end a real 5 s wait. The clients' going is the stand-in stop's second answer,
+    # so the keeper looks once (the server answers), then finds its clients gone; no thread, no time passes
+    def no_clock():
+        raise AssertionError("a server that answers is never timed")
+
+    real_keep = mongo.keep
+    monkeypatch.setattr(mongo, "keep", lambda *a, **kw: real_keep(*a, clock=no_clock, **kw))
+
+    class StandInStop:
+        def __init__(self):
+            self.gone = iter([False, True])  # a look with its clients there, then they are gone
+
+        def wait(self, timeout=None):
+            assert timeout == mongo.KEEP_SECONDS  # a look each KEEP_SECONDS, as set when it runs
+            gone = next(self.gone)
+            events.append("clients gone" if gone else "a look")
+            return gone
+
+        def is_set(self):
+            return False
+
+        def set(self):
+            raise AssertionError("the keeper's work set its own stop")
 
     class FakeHost:
         def __init__(self, name, db_path, log=print):
             events.append(f"host {name} for {Path(db_path).parent.name}")
-            self.stop = threading.Event()
+            self.stop = StandInStop()
 
         def serve(self, work, secure=None, handle=None):
-            threading.Timer(0.05, self.stop.set).start()  # the clients went
             work(self.stop)
             secure()
             return "no client attached"
     monkeypatch.setattr(hosting, "Host", FakeHost)
     assert cli.cmd_host(SimpleNamespace(name="mongo"), settings) == 0
     marks = [e for e in events if not e.startswith("host mongo:")]  # the keeper's own log lines aside
-    assert marks == [f"host mongo for {tmp_path.name}", f"started in {tmp_path.name}", "shut down"]
+    assert marks == [f"host mongo for {tmp_path.name}", f"started in {tmp_path.name}", "a look", "pinged: answers",
+                     "clients gone", "shut down"]
     assert any("server shut down" in e for e in events)
 
 

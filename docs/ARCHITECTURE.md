@@ -1469,6 +1469,20 @@ The three gaps 0.2.17 (the two gaps patch, on liminal-libs 1.112.2) saw and did 
   Taken out once each, the data API's, the UI's and the form's use of `read_body`, and the removal of `_send`, each
   fail their tests.
 
+### The keeper's tests by order, not time (0.2.23, 2026-12-02, provisional)
+
+The failed-tasks log (2026-11-24): `test_mongo_host::test_the_keeper_ends_when_the_server_is_gone...` failed on CI
+windows-3.12, a real 0.05 s look against a real 0.1 s grace. That test has run on a stand-in clock since cf60fa8
+(liminal-libs `mongo.keep`'s `clock=` and `every=`, 1.87.0 and 1.88.1). Tests only: the app's own code did not change.
+
+- **Its sibling too** (tests/test_mongo_host.py, `test_the_keeper_starts_the_server_for_its_clients_and_shuts_it_down_after_them`):
+  a real `threading.Timer` of 0.05 s set a real Event to end the keeper's real 5 s wait. Its stop is a stand-in now
+  whose waits answer in order (a look with the clients there, then the clients gone); the keeper's clock is one that
+  fails if asked (a server that answers is never timed), and the order is asserted: started, a look, a ping that
+  answers, the clients gone, shut down. No thread is started and no time passes.
+- Proof: under a pytest plugin that refuses a real timer, a timed Event wait and sleep, the old test fails
+  ("a threading.Timer started") and both keeper tests now pass.
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning
