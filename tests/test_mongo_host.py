@@ -108,19 +108,20 @@ def test_the_keeper_starts_the_server_for_its_clients_and_shuts_it_down_after_th
                                                                      alive=alive, **kw))
 
     class StandInStop:
-        """Like the threading.Event its host sets once the clients are gone: unset at the first look, set at the
-        second, and set from then on (is_set says so, as a real Event's would)."""
+        """Like the threading.Event its host sets once the clients are gone: unset at the first wait, set at the
+        second, and set from then on: every later wait answers True at once, as a set Event's does, and is_set says
+        so. A keeper that never ends is caught after many waits, with a message (like its sibling's < 1000)."""
         def __init__(self):
-            self.gone = iter([False, True])  # a look with its clients there, then they are gone
             self.flag = False
             self.waits = 0
 
         def wait(self, timeout=None):
             assert timeout == 0.25, f"a look each KEEP_SECONDS as set when it runs (0.25), not {timeout}"
             self.waits += 1
-            assert self.waits <= 2, "the keeper waited again after its clients were gone: it did not end"
-            self.flag = next(self.gone)
-            events.append("clients gone" if self.flag else "a look")
+            assert self.waits < 1000, "the keeper never ended: it waited on 1000 times, its stop set since the second"
+            if not self.flag:  # a look with its clients there, then they are gone (said once, as the host would)
+                self.flag = self.waits >= 2
+                events.append("clients gone" if self.flag else "a look")
             return self.flag
 
         def is_set(self):

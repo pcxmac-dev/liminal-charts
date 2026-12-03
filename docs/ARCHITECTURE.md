@@ -1473,7 +1473,8 @@ The three gaps 0.2.17 (the two gaps patch, on liminal-libs 1.112.2) saw and did 
 
 The failed-tasks log (2026-11-24): `test_mongo_host::test_the_keeper_ends_when_the_server_is_gone...` failed on CI
 windows-3.12, a real 0.05 s look against a real 0.1 s grace. That test has run on a stand-in clock since cf60fa8
-(liminal-libs `mongo.keep`'s `clock=` and `every=`, 1.87.0 and 1.88.1). Tests only: the app's own code did not change.
+(liminal-libs `mongo.keep`'s `clock=` and `every=`, both from 1.87.0; 1.88.1 made `every`'s default read when `keep`
+runs). Tests only: the app's own code did not change.
 
 - **Its sibling too** (tests/test_mongo_host.py, `test_the_keeper_starts_the_server_for_its_clients_and_shuts_it_down_after_them`):
   a real `threading.Timer` of 0.05 s set a real Event to end the keeper's real 5 s wait. Its stop is a stand-in now
@@ -1485,11 +1486,16 @@ windows-3.12, a real 0.05 s look against a real 0.1 s grace. That test has run o
 - **The review's nits** (the same test): its stand-in stop is like a real Event (`is_set` is True once a wait has said
   the clients are gone, and stays so); a third wait fails with a message ("the keeper waited again after its clients
   were gone") rather than a bare StopIteration; `KEEP_SECONDS` is set to 0.25 in the test, so a look's length read
-  at import (the 1.88.1 regression) fails it; and `keep` gets stand-ins for `started_of` and `alive`, so the started
-  pid is never looked up on the machine. Each was checked against a copy of the test with that change undone: a
+  at import (the 1.87.0 regression that 1.88.1 fixed) fails it; and `keep` gets stand-ins for `started_of` and
+  `alive`, so the started pid is never looked up on the machine. Each was checked against a copy of the test with that change undone: a
   `keep` that also asks `is_set` after a True wait passes the test and fails the undone copy; a `keep` that never
   ends fails both, with the message here and a bare StopIteration there; a fixed 5.0 look fails the test and passes
   the undone copy; under a plugin that refuses `proc.started`, the test passes and the undone copy fails.
+- **The second review's nits** (the same test): after the clients are gone, its stand-in stop's `wait` answers True
+  at once every time, as a set Event's does, where the third wait failed before; a keeper that never ends is caught
+  at the 1000th wait with a message ("the keeper never ended"), as the sibling's `< 1000` guard does. Checked: a
+  `keep` that waits once more after a True wait (it ends under a real Event) passes the test and fails the copy
+  before this change; a `keep` that never ends fails the test with that message.
 
 ## State (2026-10-24)
 
