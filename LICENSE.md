@@ -46,9 +46,11 @@ wheel.
   code that reads them.
 - **DataHub data sets**, three git submodules under `data/github/datasets/` (pinned commits, not copied into this
   tree): `commodity-prices`, `s-and-p-500` and `s-and-p-500-companies`. Their terms are under "Data terms" below.
-- Test fixtures in `tests/test_datasets.py` imitate the layout of Kenneth R. French's factor files, including their
-  closing line "Copyright 2026 Kenneth R. French", with made-up values: a few lines, test input only, not in the
-  package.
+- A test fixture in `tests/test_datasets.py` (`FRENCH_DAILY`): three 1926 rows of the Fama/French daily factors and the
+  line "Copyright 2026 Kenneth R. French", in the Kenneth R. French Data Library's file format. The rows are the same as
+  plugin-integrator-french's fixture: the library's 1926 rows, with one value set to -99.99 (the library's
+  missing-value code). The library grants no licence; a handful of numbers is too little to carry a licence duty, and
+  made-up rows would remove the question. Test input only, not in the package.
 
 ## Dependencies (installed, not included)
 
@@ -66,7 +68,7 @@ All of these are notice-only apart from certifi as said: installing and using th
 redistributes them keeps their licence and notice files with them.
 
 CI only: `.github/workflows/ci.yml` and `fetch.yml` run GitHub's `actions/checkout` and `actions/setup-python` on
-GitHub's runners.
+GitHub's runners (both MIT; nothing is shipped from them).
 
 ## Software and services it drives
 
@@ -93,12 +95,25 @@ them, so their licences put no duty on Liminal or on anyone who copies this repo
   PDDL). Allowed: personal and commercial use and redistribution, with credit to Wikipedia's list where it is shown,
   and derived data that is passed on under CC BY-SA 4.0. Liminal's labels still say "ODC PDDL" and show no Wikipedia
   credit: to fix while the data set stays. "S&P 500" is a trademark of S&P Dow Jones Indices, used only to name it.
-- **Shiller's US stock market data** (submodule `s-and-p-500`): the maintainer's **ODC-PDDL-1.0** dedication; the
-  original data's licence is not stated (UNKNOWN). Crediting Robert Shiller is asked, not required.
+- **Shiller's US stock market data** (submodule `s-and-p-500`, pinned at `07b81e6`): the maintainer's
+  **ODC-PDDL-1.0** dedication; Shiller states no licence for his own rows (UNKNOWN, to check). Personal use: yes.
+  Commercial use and redistribution of Shiller's own rows: not established (to confirm). Keep crediting Robert J.
+  Shiller.
+  The pinned commit holds more than Shiller's data. In `data/data.csv` the 36 rows from 2023-10-01 to 2026-09-01 carry
+  only S&P 500 levels taken from FRED's SP500 series, and `archive/fred_sp500.csv` holds 2,609 daily FRED S&P 500
+  values (2016-02-12 to 2026-02-11). These are **S&P Dow Jones Indices' index data**, and FRED's SP500 page carries
+  S&P DJI's copyright notice restricting reproduction (to confirm). For these rows and that file: personal use, yes;
+  **redistribution, no, without S&P Dow Jones Indices' permission**; commercial use, not without that permission
+  either (to confirm); credit "S&P Dow Jones Indices LLC, via FRED". The same terms are in plugin-integrator-datahub's
+  LICENSE.md (its `parse_shiller` imports `data/data.csv`, these rows included), and this app shows the series as the
+  S&P 500's history before the feed (`gui/window.py`, `HISTORY`). For Liminal: private display only until the terms
+  are confirmed; stopping the series at Shiller's own last month would remove the question.
 - **Massive** (bars and logos): Massive's terms, to confirm; most market-data terms forbid redistribution.
   `fetch_prev_close.py` prints the bar it gets, and this repository is public, so its GitHub Actions logs are public:
-  scheduled runs from 2026-10-23 to 2026-11-21 published one daily AAPL bar each. The schedule is gone (manual runs
-  only); D21 has the printing stopped.
+  22 scheduled runs from 2026-10-23 to 2026-11-21, and a manual run on 2026-10-22, published one daily AAPL bar each.
+  The schedule is gone (manual runs only). Stopping the printing is **pending**: D21's fix (commit `39d58f8` on the
+  `licence-terms` branch) is not landed yet, so the script in this tree still prints the bar. The logs of the past
+  runs stay public until they are deleted.
 - **Everything else the app shows** (bars, ticks, news, other data sets) comes through liminal-integrator from the
   plug-ins: each plug-in's LICENSE.md gives its provider's terms.
 
