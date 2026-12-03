@@ -90,21 +90,41 @@ def test_the_keeper_starts_the_server_for_its_clients_and_shuts_it_down_after_th
     def no_clock():
         raise AssertionError("a server that answers is never timed")
 
+    # its look's length read when it runs (liminal-libs 1.88.1): set here to a value other than the 5.0 default
+    monkeypatch.setattr(mongo, "KEEP_SECONDS", 0.25)
+    # no real process looked up: the stand-in start's pid 4242 has a stand-in start time, and its process is never
+    # asked after (a server that answers is not taken for gone)
+    born_asked: list[int] = []
+
+    def started_of(pid):
+        born_asked.append(pid)
+        return 7
+
+    def alive(pid):
+        raise AssertionError("an answering server's process is never looked at")
+
     real_keep = mongo.keep
-    monkeypatch.setattr(mongo, "keep", lambda *a, **kw: real_keep(*a, clock=no_clock, **kw))
+    monkeypatch.setattr(mongo, "keep", lambda *a, **kw: real_keep(*a, clock=no_clock, started_of=started_of,
+                                                                     alive=alive, **kw))
 
     class StandInStop:
+        """Like the threading.Event its host sets once the clients are gone: unset at the first look, set at the
+        second, and set from then on (is_set says so, as a real Event's would)."""
         def __init__(self):
             self.gone = iter([False, True])  # a look with its clients there, then they are gone
+            self.flag = False
+            self.waits = 0
 
         def wait(self, timeout=None):
-            assert timeout == mongo.KEEP_SECONDS  # a look each KEEP_SECONDS, as set when it runs
-            gone = next(self.gone)
-            events.append("clients gone" if gone else "a look")
-            return gone
+            assert timeout == 0.25, f"a look each KEEP_SECONDS as set when it runs (0.25), not {timeout}"
+            self.waits += 1
+            assert self.waits <= 2, "the keeper waited again after its clients were gone: it did not end"
+            self.flag = next(self.gone)
+            events.append("clients gone" if self.flag else "a look")
+            return self.flag
 
         def is_set(self):
-            return False
+            return self.flag
 
         def set(self):
             raise AssertionError("the keeper's work set its own stop")
@@ -124,6 +144,7 @@ def test_the_keeper_starts_the_server_for_its_clients_and_shuts_it_down_after_th
     assert marks == [f"host mongo for {tmp_path.name}", f"started in {tmp_path.name}", "a look", "pinged: answers",
                      "clients gone", "shut down"]
     assert any("server shut down" in e for e in events)
+    assert born_asked == [4242]  # the started server's start time held, from the stand-in
 
 
 def test_the_keeper_ends_when_the_server_is_gone_and_runs_nothing_it_cannot_start(tmp_path, monkeypatch):

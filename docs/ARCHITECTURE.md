@@ -1482,6 +1482,14 @@ windows-3.12, a real 0.05 s look against a real 0.1 s grace. That test has run o
   answers, the clients gone, shut down. No thread is started and no time passes.
 - Proof: under a pytest plugin that refuses a real timer, a timed Event wait and sleep, the old test fails
   ("a threading.Timer started") and both keeper tests now pass.
+- **The review's nits** (the same test): its stand-in stop is like a real Event (`is_set` is True once a wait has said
+  the clients are gone, and stays so); a third wait fails with a message ("the keeper waited again after its clients
+  were gone") rather than a bare StopIteration; `KEEP_SECONDS` is set to 0.25 in the test, so a look's length read
+  at import (the 1.88.1 regression) fails it; and `keep` gets stand-ins for `started_of` and `alive`, so the started
+  pid is never looked up on the machine. Each was checked against a copy of the test with that change undone: a
+  `keep` that also asks `is_set` after a True wait passes the test and fails the undone copy; a `keep` that never
+  ends fails both, with the message here and a bare StopIteration there; a fixed 5.0 look fails the test and passes
+  the undone copy; under a plugin that refuses `proc.started`, the test passes and the undone copy fails.
 
 ## State (2026-10-24)
 
