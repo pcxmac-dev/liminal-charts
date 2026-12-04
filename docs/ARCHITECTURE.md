@@ -1784,6 +1784,21 @@ Each plugin's status lines look through 1,500 lines in a 256 KiB window (`STATUS
 and `log_tail` takes the window as `most_bytes`. `LOG_KEEP` is still imported; it caps nothing. The rotation test is
 now "rotated, and no line lost"; tests/test_manual_downloads.py holds the status window's.
 
+### Each process's own log of records (0.2.32, 2026-12-04; D23 T37)
+
+With liminal-libs 1.116.0 (D23's Terminal base, T37) every process writes its own file of JSON-lines records,
+`log/<source>/<source>.<start, UTC>-<pid>.jsonl` (the `log` folder beside the repositories, or LIMINAL_LOG_DIR),
+each record with its three times (`t`, `tz`, `mono`). The Logger the CLI and the app make (`cli._log`,
+`log_to`) is a shim: liminal.log is no longer written and stays where it is with its older files (Q13 moves them;
+nothing removes them). Its `source` is D23's (`app-charts` for the app and its commands, the command in
+`fields.command`; a host's own `host-<name>`, the fetcher's `host-fetcher`); `.short` keeps 1.115.0's name. Nothing
+in charts' own code changed: the activity panel and each plugin's status lines still read `activity.log_tail`
+(the library's `logs.tail`), which now merges the old file's last lines with the newest records of the process files
+that name it, by time. Who may see the panels (the admin only, N10) is T42's page change. Tests (only these
+changed): tests/test_review_fixes.py, the rotation test now "no log moved or removed, no line lost, the panel's tail
+across the old file and the records", the sources through `.short` and `.source`, and the frame's line shown by the
+panel's tail.
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning
