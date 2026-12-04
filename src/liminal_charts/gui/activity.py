@@ -20,7 +20,10 @@ from liminal_libs.live import RECORDER_KEY, STATUS_KEY
 from liminal_libs.storage import Store
 
 LOG_TAIL_BYTES = 64 * 1024
-STATUS_TAIL_BYTES = 256 * 1024  # a plugin's status lines: a window that holds the 1,500 lines it looks through
+# a plugin's status lines: a window that holds the 1,500 lines it looks through. 0.2.33 (the T37b review's m5):
+# 384 KiB, as liminal-libs 1.116.3 writes `at` on every line (a real record grew from about 207 to 247 bytes, and
+# 256 KiB held about 1,060 of them): 1,500 lines of up to 262 bytes
+STATUS_TAIL_BYTES = 384 * 1024
 # Rough request cost of backfilling minute bars: Massive returns up to 50,000 bars per request and
 # a stock trades ~960 minutes a day including extended hours. Futures and FX trade around the clock.
 BARS_PER_REQUEST = 50_000

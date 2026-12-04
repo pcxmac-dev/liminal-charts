@@ -68,6 +68,16 @@ def test_log_tail_reads_only_the_end(tmp_path):
     assert act.log_tail(tmp_path / "missing.log") == []
 
 
+def test_the_status_window_holds_the_1500_lines_it_looks_through(tmp_path):
+    """0.2.33 (the T37b review's m5): liminal-libs 1.116.3 writes `at` on every line (a real record grew from about
+    207 to 247 bytes); the status window (queue.py's 1,500 lines) still holds them all at 256 bytes a line. Undone
+    (256 KiB), it holds 1,023."""
+    log = tmp_path / "liminal.log"
+    log.write_text("".join(f"{i:06d} {'x' * 248}\n" for i in range(3000)), encoding="utf-8")
+    tail = act.log_tail(log, 1500, act.STATUS_TAIL_BYTES)
+    assert len(tail) == 1500 and tail[-1].startswith("002999 ") and tail[0].startswith("001500 ")
+
+
 @pytest.mark.usefixtures("no_process")  # 0.2.19: its derivation's code version started git (conftest)
 def test_sync_reports_the_symbol_it_is_working_on_and_its_request_cost(store):
     store.watch_spec("fake", resolve("IXIC"))
