@@ -12,7 +12,7 @@ import pytest
 
 from liminal_charts import cli
 from liminal_libs import collector, sourcing
-from liminal_libs.config import Settings, load_settings, with_detected
+from liminal_libs.config import Settings, asset_tier, load_settings, with_detected
 from plugin_integrator_massive import TIERS
 from liminal_libs.errors import NotEntitled
 from liminal_libs.sources import build_source, feed_profiles, providers
@@ -109,16 +109,31 @@ def test_alpaca_tells_its_plans_apart_by_the_latest_fifteen_minutes():
                                     ("crypto minute bars, no key", True, "")]  # no stocks: nothing tells the plan
 
 
-def test_massive_finds_its_stocks_plan_and_leaves_the_other_classes_to_you():
+def test_massive_finds_every_classes_plan_and_the_app_applies_each_where_you_set_none():
+    """plugin-integrator-massive 0.4.0 (the user, 2026-12-03: "the scan check them all"): its scan names the
+    indices, currencies, crypto and futures plans beside the stocks one, and each reaches the settings the next
+    run is built from (Scans.plans, with_detected) unless you set it yourself."""
     import plugin_integrator_massive as massive
 
     reach = {"day_3y": True, "day_6y": True, "day_11y": False, "day_21y": False, "second": True, "trades": True,
              "quotes": False}
-    source = type("Source", (), {"plan_reach": lambda self, ticker: reach})()
+    source = type("Source", (), {"plan_reach": lambda self, ticker: reach,
+                                 "index_reach": lambda self: {"index_snapshot": "REAL-TIME"},
+                                 "fx_reach": lambda self: {"fx_day_3y": True},
+                                 "crypto_reach": lambda self: {"crypto_trades": False},
+                                 "future_reach": lambda self: {"future_snapshot": True, "future_trades": True,
+                                                               "future_day_6y": False}})()
     found = providers()["massive"].run_scan(source)
-    assert found.plan == {"MASSIVE_TIER": "developer"}
-    assert found.results[-2] == ("stocks plan: developer", True, "10 years of history")  # then its limits row
-    assert "MASSIVE_TIER_FUTURES" in massive.PLAN_NOTE and "5 requests a minute" in massive.PLAN_NOTE
+    assert found.plan == {"MASSIVE_TIER": "developer", "MASSIVE_TIER_INDICES": "advanced", "MASSIVE_TIER_CURRENCIES": "starter",
+                          "MASSIVE_TIER_CRYPTO": "free", "MASSIVE_TIER_FUTURES": "developer"}
+    assert ("stocks plan: developer", True, "10 years of history") in found.results
+    assert found.results[-2][0] == "futures plan: developer"  # then its limits row
+    assert "every asset class" in massive.PLAN_NOTE and "5 requests a minute" in massive.PLAN_NOTE
+    plans = sourcing.Scans.plans({"massive": {"plan": dict(found.plan)}})
+    s = load_settings(env={**KEYS, "MASSIVE_TIER_CRYPTO": "starter"}, env_file=None).with_detected(plans)
+    limiters = build_source("massive", s, request_budget=1).client.class_limiters
+    assert limiters["future"].max_calls is None and limiters["index"].max_calls is None  # found paid: no 5 a minute
+    assert asset_tier(s.for_source("massive").tier, "crypto").name == "starter"  # yours wins over the scan's free
 
 
 def test_tiingos_plan_is_your_choice_and_sets_its_limits():
