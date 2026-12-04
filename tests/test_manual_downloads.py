@@ -331,6 +331,16 @@ def _cotahist(member: str, year: str, days: tuple, codes=("PETR4", "VALE3"), mor
     return buf.getvalue()
 
 
+def _pass_holds(store, feed: str) -> bool:
+    """The integrator's standing pass's own gate for a manual feed (Fetcher._import_waiting) where the integrator is
+    installed beside the app; the library's answer it reads (manual.awaiting_load) where it is not."""
+    try:
+        from liminal_integrator.fetcher import Fetcher
+    except ImportError:
+        return lib_manual.awaiting_load(store, feed)
+    return Fetcher._import_waiting(store, feed)
+
+
 def test_a_manual_feeds_own_run_lists_what_you_imported_and_stores_its_bars(tmp_path, downloads_here, monkeypatch,
                                                                                capsys):
     """B3 end to end, as on the live app with its yearly files imported: the files you import are listed in the
@@ -340,7 +350,9 @@ def test_a_manual_feeds_own_run_lists_what_you_imported_and_stores_its_bars(tmp_
     0.2.25: B3's run failed at its start ("'ManualClient' object has no attribute '_limiter'": the run shared a
     request window its client never has). Then (liminal-libs 1.114.1) its listings never reached the directory (they
     waited for requests left over from its daily cap, and B3's 400 a day were all reserve), so searching PETR4 found
-    only the US ADRs; and its run said "0 rows saved" for the bars its daily-bars-first sweep stored."""
+    only the US ADRs; and its run said "0 rows saved" for the bars its daily-bars-first sweep stored. And (the review's
+    finding) the fetcher's pass held B3's run only after an import: a listing watched from the directory stayed empty
+    until the next one; now one watched since B3's last run makes it due (manual.watch_due)."""
     from liminal_charts import cli
 
     data = tmp_path / "data"
@@ -364,7 +376,11 @@ def test_a_manual_feeds_own_run_lists_what_you_imported_and_stores_its_bars(tmp_
         with Store(data / "liminal.db", check_same_thread=False) as store:
             app = ChartApp(store, settings=load_settings(env=env, env_file=None))
             app.ask_pass = lambda: True  # the fetcher asked for a pass: nothing sent
-            return app.manual_import({"plugin": "b3", "path": str(path)})["imported"]
+            got = app.manual_import({"plugin": "b3", "path": str(path)})["imported"]
+        # a run is stamped to the second, an import to the microsecond: a run begun in the import's second may not
+        # have read it, so it is held once more after; the run here begins after it, as the pass's would
+        time.sleep(1.01 - time.time() % 1)
+        return got
 
     # the year's file alone, as on the live app: its trailer's count is 2 more than its quotes, and it is taken
     got = imported(yearly)
@@ -380,13 +396,22 @@ def test_a_manual_feeds_own_run_lists_what_you_imported_and_stores_its_bars(tmp_
         app = ChartApp(store, settings=load_settings(env=env, env_file=None))
         assert app.watch("PETR4.SA") == {"watched": "PETR4.SA"}
         assert [(w["source"], w["exchange"]) for w in store.watchlist(ticker="PETR4.SA")] == [("b3", "BVMF")]
+        # nothing new imported, its chart not opened: the fetcher's pass holds B3's run for it all the same
+        assert lib_manual.awaiting_load(store, "b3") and _pass_holds(store, "b3")
 
-    # a session's file after it: its run lists from it, and stores the watched listing's days, the year's and its own
+    # B3's run as the pass starts it: the watched listing's days from the year's file
+    out = run()
+    assert "sync b3: 2 rows saved" in out, out
+    with Store(data / "liminal.db", check_same_thread=False) as store:
+        assert store.count_bars("b3", "PETR4.SA", "day") == 2
+        assert not lib_manual.awaiting_load(store, "b3") and not _pass_holds(store, "b3")  # read: nothing waits
+
+    # a session's file after it: its run lists from it, and stores the watched listing's own day
     assert imported(daily)["name"] == "COTAHIST_D03112026.ZIP"
     with Store(data / "liminal.db", check_same_thread=False) as store:
         assert lib_manual.awaiting_load(store, "b3")  # its run is held to read it
     out = run()
-    assert "directory: 2 listings on BVMF" in out and "sync b3: 3 rows saved" in out, out
+    assert "directory: 2 listings on BVMF" in out and "sync b3: 1 rows saved" in out, out
     with Store(data / "liminal.db", check_same_thread=False) as store:
         assert {r["ticker"] for r in store.directory() if r["exchange"] == "BVMF"} == {"PETR4.SA", "VALE3.SA"}
         assert store.count_bars("b3", "PETR4.SA", "day") == 3
