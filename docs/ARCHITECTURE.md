@@ -1772,6 +1772,15 @@ Cancel all and Resume, a broker's pairs set through the Login, the loader's refu
 plug-in's checkout is beside them, the ticket through the real plug-in on its stand-in Gateway; the page's script in
 tests/test_frontend_guards.py.
 
+### Every log file kept (0.2.31, 2026-12-04)
+
+The user: "Keep all logs until an agent analyzes them". With liminal-libs 1.115.1 (T47) a full liminal.log moves to a
+new dated name (`liminal.<its end, UTC>.log`, e.g. `liminal.20261204T091530.123456Z.log`) by a rename that never
+replaces a file; one held open is written on and moved at a later line; nothing is cut. `liminal.log.1` to `.5` from
+before stay as they are. The activity panel and each plugin's status lines (`activity.log_tail`, through the
+library's `logs.tail`) read on from the file the log was moved to a moment ago. `LOG_KEEP` is still imported; it caps
+nothing. The rotation test is now "rotated, and no line lost".
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

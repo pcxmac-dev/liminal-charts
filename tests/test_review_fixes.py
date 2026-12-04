@@ -82,16 +82,30 @@ def test_backups_keep_the_newest_and_never_touch_other_files(tmp_path):
     assert cli.prune_backups(folder, 0) == []  # 0 keeps all
 
 
-def test_the_log_is_rotated_and_old_ones_are_capped(tmp_path, monkeypatch):
+def test_the_log_is_rotated_and_no_line_is_lost(tmp_path, monkeypatch, capsys):
+    """liminal-libs 1.115.1 (T47; the user: "Keep all logs until an agent analyzes them"): past its size the log moves
+    to a new dated name, never over another file; the numbered files of before stay as they are. Before, the sixth
+    file and older were deleted."""
     from liminal_libs import logs  # the library's: every program of Liminal logs with it
 
+    from liminal_charts.gui import activity
+
     monkeypatch.setattr(logs, "LOG_MAX_BYTES", 100)
+    old = tmp_path / "liminal.log.1"
+    old.write_bytes(b"a line from before the change\n")
     log = cli.Logger(tmp_path / "liminal.log")
     for i in range(60):
         log("x" * 40 + str(i))
+    capsys.readouterr()
     files = sorted(p.name for p in tmp_path.iterdir())
-    assert "liminal.log" in files and "liminal.log.1" in files
-    assert len(files) <= 1 + cli.LOG_KEEP
+    assert "liminal.log" in files and len(files) > 1 + cli.LOG_KEEP  # every moved file kept
+    texts = [logs.parse(line).text for p in reversed(logs.files_of(tmp_path / "liminal.log")) if p != old
+             for line in p.read_text(encoding="utf-8").splitlines()]
+    assert texts == ["x" * 40 + str(i) for i in range(60)]  # every line, once, in order
+    assert old.read_bytes() == b"a line from before the change\n"
+    # the activity panel's tail reads on from the file the log was just moved to
+    tail = [logs.parse(line).text for line in activity.log_tail(tmp_path / "liminal.log", 5)]
+    assert tail == ["x" * 40 + str(i) for i in range(55, 60)]
 
 
 def test_one_build_of_a_series_at_a_time(store):

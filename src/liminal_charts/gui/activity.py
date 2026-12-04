@@ -31,7 +31,15 @@ def log_path(db_path: Path) -> Path:
 
 
 def log_tail(path: Path, lines: int = 200) -> list[str]:
-    """The last lines of the log, reading only its end however large it grows."""
+    """The last lines of the log, reading only its end however large it grows; from the file it was moved to a moment
+    ago too, when it holds fewer (liminal-libs 1.115.1: `logs.tail`, every moved file kept under a dated name). Beside
+    an older library, the log's own end alone."""
+    try:
+        from liminal_libs.logs import tail
+    except ImportError:  # a liminal-libs before 1.115.1
+        tail = None
+    if tail is not None:
+        return tail(path, lines, LOG_TAIL_BYTES)
     try:
         with path.open("rb") as f:
             f.seek(0, 2)
