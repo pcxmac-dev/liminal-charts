@@ -1563,6 +1563,7 @@ run said "0 rows saved". Logs: Desktop/planning/logs/2026-12-03/b3-manual (e2e-*
   fails with the watched listing's hold undone in liminal-libs, on liminal-libs 1.114.0
   (no listing) and with the run's start fix undone. Checked on copies of the live indexes too (a tmp data folder,
   nothing sent): 1,167 listings on BVMF, PETR4.SA's 730 days from 2024-01-02 stored in one run.
+
 ### A class the scan cannot decide keeps its last finding (0.2.25, 2026-12-03)
 
 plugin-integrator-massive 0.4.0 scans each of Massive's asset classes (indices, currencies, crypto, futures) beside
