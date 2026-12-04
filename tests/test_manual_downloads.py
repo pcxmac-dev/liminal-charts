@@ -394,7 +394,8 @@ def test_a_manual_feeds_own_run_lists_what_you_imported_and_stores_its_bars(tmp_
         assert lib_manual.directory_due(store, "b3") is None  # listed after the latest import: not held again for it
         # watched from the directory, as the symbol search's pick is: on B3, the only feed carrying BVMF listings
         app = ChartApp(store, settings=load_settings(env=env, env_file=None))
-        assert app.watch("PETR4.SA") == {"watched": "PETR4.SA"}
+        got = app.watch("PETR4.SA")  # 0.2.28: on a manual feed it is asked of the fetcher at once too (its request)
+        assert (got["watched"], got["manual"], got["request"]) == ("PETR4.SA", ["b3"], 1), got
         assert [(w["source"], w["exchange"]) for w in store.watchlist(ticker="PETR4.SA")] == [("b3", "BVMF")]
         # nothing new imported, its chart not opened: the fetcher's pass holds B3's run for it all the same
         assert lib_manual.awaiting_load(store, "b3") and _pass_holds(store, "b3")

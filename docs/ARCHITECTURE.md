@@ -1637,6 +1637,47 @@ Desktop/planning/logs/2026-12-03/switcher-abroad.
   volume and no market cap, as live, and checks it under both sizes and the All chip's count and title: 47 of 47;
   on the first cut's page it fails 7 (stand-in-3.log, stand-in-fix-undone.log).
 
+### A watched listing with nothing stored opens once its feed stored it (0.2.28, 2026-12-04)
+
+On the live app (signed in as secret, side pane), PETR4.SA searched in the Listings tab, + Watch pressed (POST
+/api/watch: watched on B3) and opened: the chart stayed on the symbol before it (A), the status bar said "no data
+stored for *:PETR4.SA", and no B3 run came (the integrator's log: the chart's request was A's, none for PETR4.SA; no
+fetch request for PETR4.SA in the database, its B3 row never synced). Logs: Desktop/planning/logs/2026-12-04/b3-open.
+
+- **Why opening asked nothing**: the page asks the open symbol's feeds for it (activity.js `checkSymbol`: POST
+  /api/priority, which puts the chart's request on the fetcher's stack) on `liminal:symbol`, sent by `selectSymbol`
+  only after /api/meta answered; for a symbol with nothing stored /api/meta answers 404 "no data stored", so the pick
+  ended in `openSymbol`'s error and the request was never put. The server side (the request taken, B3's run held,
+  its run reading the files, the chart's levels) worked: no feed is skipped as manual-only on a request.
+- **Why watching asked nothing**: `/api/watch` puts the listing on the watchlist only; the fetcher's standing pass
+  then holds B3's run for it (liminal-libs 1.114.1 `manual.watch_due`), but that pass comes every LIMINAL_SYNC_HOURS
+  (its last at 23:46 said "nothing new before Fri 02:46 ET").
+- **Opening waits for it** (app.js `openWhenStored`): a pick whose /api/meta is a 404 "no data stored" (`api()` now
+  gives an error its HTTP status) for a symbol on a watchlist (the symbol list, read again once for one watched a
+  moment ago) asks its feeds for it (`liminal:symbol-wanted`: activity.js `checkSymbol`, the open symbol's own path,
+  and its status bar shows the awaited symbol's fetch, `state.awaiting`), says so where the error was ("PETR4.SA:
+  nothing stored yet; its feeds are asked for it now, and it opens here once its bars are stored"), looks again at
+  1.5, 3, 5 then every 10 s, and opens it once stored. Another pick ends the wait; after 10 minutes it ends with
+  its error; a symbol on no watchlist, or any other error, ends as before.
+- **Watching a manual feed's listing asks for it at once** (`ChartApp.watch`): on a feed whose source forbids
+  automated collection (plugin API 2.5: B3) the listing is asked of the fetcher (a request by "page"), so B3's run
+  reads the files you imported now (no request is sent: it costs nothing); the answer names the request and the
+  manual feeds. Other feeds' listings still wait for the pass or their chart.
+- liminal-integrator 1.18.1: a request is served by a run that synced the symbol in the second it was asked (B3
+  reads its files in under a second; the run stamps to the second, the ask was to the microsecond, and the request
+  failed "served by no feed" with the bars stored).
+- **Tests** (tests/test_open_watched_manual.py, end to end through the page's routes answered by the real handler in
+  memory: no port, no server; the integrator's fetcher on the same database, its feeds' runs stand-ins that record
+  what is held, and B3's run the one it would start, in process): the year 2024 imported through the page, B3's run
+  lists PETR4.SA and stores nothing (as live); + Watch then holds B3's run with no pass due, the run says "2 rows
+  saved" with 0 requests, the request is "served by b3", and /api/meta and /api/bars give its daily bars from
+  2024-01-02 (fails with 0.2.26's watch; and with liminal-integrator 1.18.0 the request is never served). The open
+  path: /api/meta's 404, /api/priority, the fetcher's "PETR4.SA (chart): b3 asked for it first", the run, then
+  /api/meta from 2024-01-02. The page's text (fails with either script's change undone). The open path's script
+  itself in headless Edge on stand-ins (file://, no port; `b3open_edge_check.py`, logs edge-*.log): watched, it asks
+  and opens once stored; not watched, its error; another pick ends the wait and clears the note; a 500 is no wait;
+  never stored, its error after the wait. On 0.2.26's app.js the same run ends every pick with "no data stored".
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

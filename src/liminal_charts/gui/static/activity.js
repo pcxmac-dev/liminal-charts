@@ -228,7 +228,8 @@
     const text = el('netText'), bar = el('netBar');
     let msg = '', progress = null, busy = false, cls = '', title = '';
     const running = data?.running, fetching = data?.fetching || [];
-    if (job && job.ticker === state.ticker) {
+    // the open symbol's, or one picked with nothing stored yet that opens once it is (app.js openWhenStored, 0.2.28)
+    if (job && (job.ticker === state.ticker || job.ticker === state.awaiting)) {
       const t = esc(job.ticker);
       const on = fetching.filter((f) => f.current === job.ticker).map((f) => f.source);  // the feeds fetching it now
       if (job.phase === 'checking') { msg = `${t}: checking…`; busy = true; }
@@ -338,6 +339,9 @@
   });
 
   window.addEventListener('liminal:symbol', (e) => { openTicker = e.detail; checkSymbol(e.detail); });
+  // a watched symbol picked with nothing stored yet (app.js openWhenStored, 0.2.28): its feeds asked for it as for an
+  // open one, so its runs start now; until then nothing asked, and it waited for the fetcher's next pass
+  window.addEventListener('liminal:symbol-wanted', (e) => checkSymbol(e.detail));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });  // back in view: asked at once
 
   // Pause: the running background fetch stops before its next request, the hourly one does not

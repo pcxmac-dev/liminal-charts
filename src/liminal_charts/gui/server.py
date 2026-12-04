@@ -786,7 +786,11 @@ class ChartApp:
         return {"items": out}
 
     def watch(self, ticker: str) -> dict:
-        """Add a directory listing to the watchlist (the fetcher then collects it)."""
+        """Add a directory listing to the watchlist (the fetcher then collects it). On a manual feed (plugin API 2.5:
+        B3) it is asked of the fetcher at once (0.2.28): that feed's run reads the files you imported, sending nothing,
+        so it costs no request; until then it waited for the fetcher's next standing pass (up to LIMINAL_SYNC_HOURS),
+        PETR4.SA watched from the switcher's Listings tab staying empty meanwhile. Other feeds' listings still wait
+        for that pass, or for their chart to be opened."""
         from liminal_libs.symbols import resolve
 
         with self._lock:
@@ -795,11 +799,17 @@ class ChartApp:
                 raise LookupError(f"{ticker} is not in the directory")
             spec = resolve(f"{row['ticker']}::{row['exchange']}" if row["kind"] == "stock" and row["exchange"] else row["ticker"])
             from liminal_libs.sources import providers, supports
+            from liminal_libs.sources.registry import manual_only
 
-            for feed in providers():  # each span is still downloaded by one feed only
-                if supports(feed, spec):
-                    self.store.watch_spec(feed, spec)
-        return {"watched": spec.ticker}
+            feeds = [feed for feed in providers() if supports(feed, spec)]
+            for feed in feeds:  # each span is still downloaded by one feed only
+                self.store.watch_spec(feed, spec)
+        out = {"watched": spec.ticker}
+        hand = [feed for feed in feeds if manual_only(feed)]
+        if hand and not self.settings.read_only and not self.settings.offline:
+            req = self.request_symbol({"symbol": spec.ticker, "kinds": ["bars"], "by": "page"})
+            out.update(request=int(req["id"]), manual=hand)
+        return out
 
     def announcements(self) -> dict:
         from . import world

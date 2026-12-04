@@ -117,7 +117,8 @@ _WRITES = (
     ("POST", "/api/profiles/sign-in", "this browser signed in as a profile {id}"),
     ("POST", "/api/profiles/sign-out", "this browser signed out of its profile"),
     ("PUT", "/api/profiles/{id}", "a profile renamed"),
-    ("POST", "/api/watch", "a directory listing added to the watchlist (?ticker): the fetcher then collects it"),
+    ("POST", "/api/watch", "a directory listing added to the watchlist (?ticker): the fetcher then collects it, at "
+                           "once on a manual feed (its run reads your files)"),
     ("POST", "/api/updates-pause", "the updates of the symbols not picked paused (1 to 30 days) or resumed"),
     ("POST", "/api/requests", "a symbol asked of the fetcher {symbol, kinds}, taken next"),
     ("DELETE", "/api/requests/{id}", "a request of the fetcher cancelled"),
