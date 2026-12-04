@@ -729,6 +729,140 @@
     render();
   }
 
+  // -- its manual downloads (0.2.24; liminal-libs 1.114.0 sources/manual.py, plugin API 2.5): the user, 2026-12-03: "in
+  // the case where downloading automatically is forbidden, allow for the plugin tab, to either download them manually,
+  // or to proxy to a browser to allow manually downloading, and then searching the computer for the recent download".
+  // A feed whose source's terms forbid automated collection (B3) lists the files it wants as links opened in your own
+  // browser (this server fetches nothing), finds them in your download folders when you press Find (one level, recent,
+  // names only) and imports the one you pick, or a file by its path: copied in and checked; your file stays where it is.
+  // Days are the server's ISO days as sent (never etDay: a day alone is midnight UTC, the day before in ET).
+  const MANUAL_EVERY_MS = 60_000;
+  const manualState = { name: null, data: null, at: 0, busy: false, found: null, foundFor: null, looked: null,
+                        finding: false, importing: null };
+  const fileLink = (u, text) => (safeUrl(u) ? `<a href="${esc(safeUrl(u))}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
+  const covers = (a, b) => (a === b ? esc(a) : `${esc(a)} to ${esc(b)}`);
+  const foundKey = (r) => `${r.folder}/${r.name}`;
+
+  async function loadManual(name) {
+    try {
+      const got = await api(`/api/plugins/manual?name=${encodeURIComponent(name)}`);
+      Object.assign(manualState, { name, data: got, at: Date.now() });
+      if (shown() === name) render();
+    } catch { /* the next look */ }
+  }
+
+  function manualHtml(p) {
+    const name = p.name;
+    if (manualState.name !== name || Date.now() - manualState.at > MANUAL_EVERY_MS) {
+      if (!manualState.busy) { manualState.busy = true; setTimeout(() => loadManual(name).finally(() => { manualState.busy = false; }), 0); }
+    }
+    const d = manualState.name === name ? manualState.data : null;
+    if (!d) return '<h4>Manual download</h4><div class="p-muted small">Asking…</div>';
+    const links = [...(d.terms || []), d.page].filter((u) => u && safeUrl(u.url))
+      .map((u) => `<div class="p-muted small">${esc(u.title)}: ${fileLink(u.url, u.url.replace(/^https:\/\//, ''))}</div>`).join('');
+    const want = d.wanted.map((w) => `<tr><td>${fileLink(w.url, w.name)}</td><td>${covers(w.first, w.last)}</td><td class="p-muted">${esc(w.why)}</td></tr>`).join('');
+    const wanted = want ? `<table class="act-table ex-mini pl-manual-wanted"><thead><tr><th>File</th><th>Covers</th><th>Why</th></tr></thead><tbody>${want}</tbody></table>
+      <div class="p-muted small">${d.wantedMore ? `${num(d.wantedMore)} more after these. ` : ''}Each opens in your browser, which downloads it: Liminal fetches nothing. Then Find my downloads.</div>`
+      : '<div class="p-muted small">None: it holds every file it can use now.</div>';
+    const busy = manualState.importing;
+    const importOff = !d.canImport ? ` disabled title="${esc(d.why || '')}"` : busy ? ' disabled' : '';
+    const found = manualState.foundFor === name ? manualState.found : null;
+    const rows = (found || []).map((r, i) => `<tr><td><b>${esc(r.name)}</b><div class="p-muted small">as ${esc(r.canonical)} · covers ${covers(r.first, r.last)}${
+        r.held ? ` · one is held (to ${esc(r.held.last)})` : ''}</div></td>
+        <td class="num">${size(r.size)}</td><td>${ago(r.modified)}</td><td>${esc(r.where)}</td>
+        <td class="pl-key-btns"><button type="button" data-manual-import="${i}" data-owner="${esc(name)}"${importOff}>${busy === foundKey(r) ? 'Importing…' : 'Import'}</button></td></tr>`).join('');
+    const days = (d.recentChoices || [7, 30, 90]).map((n) => `<option value="${n}"${n === d.recentDays ? ' selected' : ''}>${n} days</option>`).join('');
+    const looked = manualState.foundFor === name ? manualState.looked : null;
+    const why = d.canImport ? '' : whyNot(d.why);
+    const yours = `<h4 class="pl-scan-head"><span>Your downloads</span>
+        <button type="button" data-manual-find="${esc(name)}"${manualState.finding ? ' disabled' : ''}>${manualState.finding ? 'Looking…' : 'Find my downloads'}</button></h4>
+      <div class="p-muted small"><label>Changed in the last <select class="pl-manual-days">${days}</select></label>
+        · ${looked ? `Looked ${ago(looked.at)}` : 'Not looked yet: only when you press Find'}</div>
+      ${rows ? `<table class="act-table ex-mini pl-manual-found"><thead><tr><th>File</th><th>Size</th><th>Changed</th><th>Folder</th><th></th></tr></thead><tbody>${rows}</tbody></table>${why}`
+        : looked ? `<div class="p-muted small">None of its files changed in the last ${num(looked.days)} days in these folders.</div>` : ''}`;
+    const byPath = `<h4>A file by its path</h4><table class="act-table ex-mini pl-setup"><tbody><tr>
+        <td><input class="pl-manual-path" type="text" autocomplete="off" spellcheck="false" ${kb('plain', { autocomplete: null, spellcheck: null })}
+          maxlength="512" placeholder="the full path of a ${esc(d.title)} file on this computer"></td>
+        <td class="pl-key-btns"><button type="button" data-manual-path="${esc(name)}"${importOff}>${busy === 'path' ? 'Importing…' : 'Import'}</button></td></tr></tbody></table>
+      ${rows ? '' : why}<div class="p-muted small">From any folder: copied in and checked; your file stays where it is.</div>`;
+    const off = data.offline ? ' disabled title="This offline copy of the app saves no settings"' : '';
+    const folders = d.folders.map((f) => `<tr><td><code>${esc(f.path)}</code><div class="p-muted small">${esc(f.label)}</div></td>
+        <td>${f.exists ? '<span class="up">found</span>' : '<span class="down">not found</span>'}</td>
+        <td class="pl-key-btns">${f.removable ? `<button type="button" data-manual-folder-remove="${esc(f.path)}" data-owner="${esc(name)}"${off}>Remove</button>` : ''}</td></tr>`).join('');
+    const where = `<h4>Folders looked in</h4><table class="act-table ex-mini pl-setup"><tbody>${folders}
+        <tr><td colspan="2"><input class="pl-manual-folder" type="text" autocomplete="off" spellcheck="false" ${kb('plain', { autocomplete: null, spellcheck: null })}
+          maxlength="512" placeholder="another folder to look in"${off}></td>
+        <td class="pl-key-btns"><button type="button" data-manual-folder-add="${esc(name)}"${off}>Add</button></td></tr></tbody></table>
+      <div class="p-muted small">Yours are kept ${esc(d.foldersKept || 'nowhere')}.</div>`;
+    const last = d.imports[0];
+    const held = `<h4>Held here</h4>${d.held.kinds.map((k) => `<div class="small">${esc(k.title || k.kind)}: ${num(k.count)} file${k.count === 1 ? '' : 's'}, ${covers(k.first, k.last)}</div>`).join('')
+        || '<div class="p-muted small">None yet.</div>'}
+      <div class="p-muted small">${last ? `Last imported ${esc(last.name)}, ${ago(last.at)}` : 'Nothing imported here yet'}${d.held.files ? ` · ${num(d.held.files)} file${d.held.files === 1 ? '' : 's'}, ${size(d.held.bytes)}` : ''}${
+        d.awaitingLoad ? ' · its run is asked now' : ''}.</div>`;
+    return `<h4>Manual download</h4><div class="pl-warn">Automatic downloads are off: ${esc(d.reason)}.</div>${links}
+      <h4>Files it wants</h4>${wanted}${yours}${byPath}${where}${held}`;
+  }
+
+  async function manualFind(name) {
+    const days = Number(box.querySelector('select.pl-manual-days')?.value) || 7;
+    note = '';
+    manualState.finding = true;
+    render();
+    try {
+      const res = await fetch('/api/plugins/manual/find', { method: 'POST', headers: WRITE_HEADERS,
+        body: JSON.stringify({ plugin: name, days }) });
+      const out = await res.json().catch(() => ({}));
+      if (res.ok) {
+        Object.assign(manualState, { found: out.found || [], foundFor: name, looked: out });
+        const n = manualState.found.length;
+        note = n ? `Found ${n} of its file${n === 1 ? '' : 's'} in your downloads${out.more ? ' (the newest shown)' : ''}.`
+          : `None of its files changed in the last ${out.days} days in your download folders.`;
+      } else note = out.error || res.statusText;
+    } catch (err) { note = String(err.message || err); }
+    manualState.finding = false;
+    render();
+  }
+
+  // a found file ({folder, name, size, mtime}) or a path ({path}); `ask` when it replaces a file held
+  async function manualImport(name, body, ask) {
+    if (ask && !window.confirm(ask)) return;
+    note = '';
+    manualState.importing = body.path != null ? 'path' : foundKey(body);
+    render();
+    try {
+      const res = await fetch('/api/plugins/manual/import', { method: 'POST', headers: WRITE_HEADERS,
+        body: JSON.stringify({ plugin: name, ...body }) });
+      const out = await res.json().catch(() => ({}));
+      note = res.ok ? out.said : out.error || res.statusText;
+      if (res.ok && body.path != null) {
+        const field = box.querySelector('input.pl-manual-path');
+        if (field) field.value = '';
+      } else if (res.ok && manualState.found) {
+        manualState.found = manualState.found.filter((r) => foundKey(r) !== foundKey(body));
+      }
+    } catch (err) { note = String(err.message || err); }
+    manualState.importing = null;
+    await loadManual(name);
+    load();
+  }
+
+  // {add: path} or {remove: path}: the folders of yours it looks in, kept through the login
+  async function manualFolders(name, change) {
+    if (change.remove != null && !window.confirm(`Stop looking in ${change.remove}? Nothing in it is touched.`)) return;
+    note = '';
+    try {
+      const res = await fetch('/api/plugins/manual/folders', { method: 'POST', headers: WRITE_HEADERS, body: JSON.stringify(change) });
+      const out = await res.json().catch(() => ({}));
+      note = res.ok ? (change.add != null ? `Looking in ${change.add} too: kept ${out.kept}.` : `No longer looking in ${change.remove}.`)
+        : out.error || res.statusText;
+      if (res.ok && change.add != null) {
+        const field = box.querySelector('input.pl-manual-folder');
+        if (field) field.value = '';
+      }
+    } catch (err) { note = String(err.message || err); }
+    await loadManual(name);
+  }
+
   // what a publisher reads: its feeds with their last and next reads, its schedule, its scrape
   // checks and its limits as last verified with a Recheck (its page, or its section in its plugin's)
   function readsHtml(p) {
@@ -1167,7 +1301,7 @@
     if (!p) return '<div class="empty">No plugin found.</div>';
     if (p.ai) return aiMainHtml(p);
     if (p.audit) return auditMainHtml(p);
-    return `${setupHtml(p.name, p.keys)}${fetchingHtml(p.name)}${feedsHtml(p)}${planHtml(p)}${optionsHtml(p)}${limitsHtml(p)}${capabilitiesHtml(p)}${scanHtml(p)}
+    return `${setupHtml(p.name, p.keys)}${p.manual ? manualHtml(p) : ''}${fetchingHtml(p.name)}${feedsHtml(p)}${planHtml(p)}${optionsHtml(p)}${limitsHtml(p)}${capabilitiesHtml(p)}${scanHtml(p)}
       ${p.notes.length ? `<h4>Notes</h4>${p.notes.map((n) => `<div class="small">${esc(n)}</div>`).join('')}` : ''}${publishersHtml(p)}${databasesHtml(p)}${apisHtml(p, pubPartsOf(p))}`;
   }
 
@@ -1218,7 +1352,7 @@
     const head = pub ? `publisher · ${pubKind(pub)} · ${pubCount(pub)}`
       : p?.ai ? `AI assistant · ${p.ai.vendor} · ${p.ai.plan || 'no plan'} · ${p.ai.model}`
       : p?.audit ? 'the auditors · the integrity of what is fetched'
-      : p ? `${p.archive ? 'closed archive' : p.feeds.some((f) => f.archive) ? 'feed, a closed archive in part' : 'feed'} · ${p.kind} data · ${p.assets.join(', ')}` : '';
+      : p ? `${p.archive ? 'closed archive' : p.feeds.some((f) => f.archive) ? 'feed, a closed archive in part' : 'feed'} · ${p.kind} data · ${p.assets.join(', ')}${p.manual ? ' · manual downloads only' : ''}` : '';
     const cols = [
       `<div class="view-head"><div><h2>Plugins</h2>
         <div class="p-muted small">${num(data.plugins.length + pubPlugins)} plugins · ${num(setUp)} of ${num(feedCount)} feeds set up · plugin API ${esc(data.api)}</div></div></div>
@@ -1242,7 +1376,9 @@
     // what is being typed in Setup survives the view's refreshes (every minute, every few seconds in a rescan)
     const typed = [...box.querySelectorAll('input.pl-key')].filter((i) => i.value).map((i) => [i.dataset.var, i.value]);
     // and the question being typed in Try it, its scale, the answer and the model picked
-    const asked = ['textarea.pl-ai-q', 'input.pl-ai-scale', 'select.pl-ai-answer-kind', 'select.pl-ai-model']
+    // and a Manual download part's path, folder and days
+    const asked = ['textarea.pl-ai-q', 'input.pl-ai-scale', 'select.pl-ai-answer-kind', 'select.pl-ai-model',
+      'input.pl-manual-path', 'input.pl-manual-folder', 'select.pl-manual-days']
       .map((q) => [q, box.querySelector(q)?.value]).filter(([, v]) => v);
     const [a, b, c] = box.children;
     if (box.children.length === 3 && a.matches('.ex-venues') && b.matches('.ex-list') && c.matches('.ex-side')) {
@@ -1266,9 +1402,12 @@
     }
   }
 
-  box.addEventListener('keydown', (e) => {  // Enter in a Setup field saves it
+  box.addEventListener('keydown', (e) => {  // Enter in a Setup field saves it; in a Manual download field, its row's button
     if (e.key === 'Enter' && e.target.matches('input.pl-key')) {
       e.target.closest('tr')?.querySelector('[data-save-key]')?.click();
+    }
+    if (e.key === 'Enter' && e.target.matches('input.pl-manual-path, input.pl-manual-folder')) {
+      e.target.closest('tr')?.querySelector('[data-manual-path],[data-manual-folder-add]')?.click();
     }
   });
   box.addEventListener('change', (e) => {
@@ -1286,7 +1425,8 @@
       document.getElementById('railFetcher')?.click();
       return;
     }
-    const t = e.target.closest('[data-api-tab],[data-plugin],[data-rescan],[data-recheck],[data-pause],[data-save-key],[data-remove-key],[data-ai-ask],[data-audit-run]');
+    const t = e.target.closest('[data-api-tab],[data-plugin],[data-rescan],[data-recheck],[data-pause],[data-save-key],[data-remove-key],[data-ai-ask],[data-audit-run]'
+      + ',[data-manual-find],[data-manual-import],[data-manual-path],[data-manual-folder-add],[data-manual-folder-remove]');
     if (!t || t.disabled) return;
     if (t.dataset.apiTab) {  // a tab beside the title: its page, and what it needs asked
       tabOf.set(sel, t.dataset.apiTab); render(); askShown();
@@ -1315,6 +1455,24 @@
       if (window.confirm(`Remove ${t.dataset.removeKey} from your user environment variables? What reads it stops until you set it again.`)) {
         saveKey(t.dataset.owner, t.dataset.removeKey, null);
       }
+    } else if (t.dataset.manualFind) {
+      manualFind(t.dataset.manualFind);
+    } else if (t.dataset.manualImport) {
+      const r = manualState.found?.[Number(t.dataset.manualImport)];
+      if (r) {
+        manualImport(t.dataset.owner, { folder: r.folder, name: r.name, size: r.size, mtime: r.mtime }, r.held
+          ? `Replace the ${r.canonical} held (to ${r.held.last}) with yours? It is checked first; your file stays where it is.` : null);
+      }
+    } else if (t.dataset.manualPath) {
+      const path = box.querySelector('input.pl-manual-path')?.value.trim();
+      if (!path) { note = "Type the file's full path first."; render(); return; }
+      manualImport(t.dataset.manualPath, { path }, null);
+    } else if (t.dataset.manualFolderAdd) {
+      const path = box.querySelector('input.pl-manual-folder')?.value.trim();
+      if (!path) { note = "Type the folder's full path first."; render(); return; }
+      manualFolders(t.dataset.manualFolderAdd, { add: path });
+    } else if (t.dataset.manualFolderRemove) {
+      manualFolders(t.dataset.owner, { remove: t.dataset.manualFolderRemove });
     } else if (t.dataset.plugin && t.dataset.plugin !== sel) {
       // another plugin picked: a field still focused (a key half typed) let go, so its page is all the new plugin's;
       // on a phone (the columns stacked) its page, below the list, brought into view

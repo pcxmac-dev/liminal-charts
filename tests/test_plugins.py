@@ -32,7 +32,7 @@ PACKAGED = {  # name: (its distribution's version, the contract it needs, its en
     "tiingo": ("0.3.0", "2.2", "plugin_integrator_tiingo"), "tiingofx": ("0.3.0", "2.2", "plugin_integrator_tiingo"),
     "alpaca": ("0.3.1", "2.2", "plugin_integrator_alpaca"), "boats": ("0.3.1", "2.2", "plugin_integrator_alpaca"),
     "massive": ("0.3.1", "2.2", "plugin_integrator_massive"), "twse": ("0.3.1", "2.2", "plugin_integrator_twse"),
-    "b3": ("0.3.2", "2.2", "plugin_integrator_b3"),  # 0.3.2: the year index read relative to where the app runs
+    "b3": ("0.4.0", "2.5", "plugin_integrator_b3"),  # 0.4.0: manual downloads only (its terms forbid automated collection)
     "alphavantage": ("0.3.1", "2.2", "plugin_integrator_alphavantage"), "jquants": ("0.3.0", "2.2", "plugin_integrator_jquants"),
     "twelvedata": ("0.3.1", "2.2", "plugin_integrator_twelvedata")}  # 0.3.1: item 26's fixes (2026-11-24)
 TIINGO_BOATS = "tiingoboats"  # Tiingo's Blue Ocean feed, live: its package's
@@ -236,7 +236,7 @@ def test_every_plugin_is_versioned_for_this_apps_contract():
             "french": ("0.3.0", "2.2"), "datahub": ("0.3.0", "2.2")}  # the dataset libraries: packages too
     assert {p.name: (p.version, p.api) for p in plugins_} == want
     assert all(registry.api_refusal(p.api, record=p.is_record) is None for p in plugins_)
-    assert registry.PLUGIN_API == "2.4" and registry.RECORD_API == "1.12"  # the classes' contract, the records'
+    assert registry.PLUGIN_API == "2.5" and registry.RECORD_API == "1.12"  # the classes' contract, the records'
 
 
 def test_a_plugins_parts_are_released_with_it():
@@ -276,7 +276,7 @@ def test_a_plugin_for_another_major_is_left_out_and_reported_and_a_matching_one_
         name, api = "acme-early", "1.12"  # a class claiming the record form's contract
 
     class AcmeLater(AcmeClass):
-        name, api = "acme-later", "2.5"  # a class written for a newer minor than this app's (2.4 since 2026-11-18)
+        name, api = "acme-later", "2.6"  # a class written for a newer minor than this app's (2.5 since 2026-12-03)
     found = installed(("next", "acme_next:PLUGIN", lambda: acme("acme-next", "2.0")),  # a record claiming the classes'
                       ("old", "acme_old:PLUGIN", lambda: acme("acme-old", "0.9")),
                       ("newer", "acme_newer:PLUGIN", lambda: acme("acme-newer", newer)),
@@ -641,4 +641,5 @@ def test_every_plugin_found_conforms_to_the_class_contract():
     found = [*providers().values(), *publishers().values(), *assistants().values()]
     assert len(found) >= 28, [p.name for p in found]
     assert [w for p in found for w in problems(p)] == []
-    assert all(p.api == "2.2" and not p.is_record for p in found if p.origin != "built in")  # the packages: classes, 2.2
+    # the packages: classes, 2.2 (B3 on 2.5 since 0.4.0: manual downloads only)
+    assert all(p.api == ("2.5" if p.name == "b3" else "2.2") and not p.is_record for p in found if p.origin != "built in")

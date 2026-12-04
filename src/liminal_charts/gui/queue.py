@@ -15,7 +15,7 @@ from pathlib import Path
 
 from liminal_libs import collector, killswitch
 from liminal_libs.sources import feed_profiles, providers, publishers
-from liminal_libs.sources.registry import label, plugin_feeds, plugin_of, publisher_of, publisher_parts
+from liminal_libs.sources.registry import label, manual_only, plugin_feeds, plugin_of, publisher_of, publisher_parts
 from liminal_libs.symbols import ASSETS, resolve
 from .activity import ET, fetching_feeds, limits, log_path, log_tail, symbol_status
 
@@ -168,6 +168,8 @@ def plugin_status(store, settings, db_path: Path, name: str, now: datetime | Non
         state, why = "fetching", ", ".join(r["title"] for r in running[:3]) or f"{', '.join(map(label, runs_going))} running"
     elif counts.get("waiting"):
         state, why = "waiting", f"{counts['waiting']:,} waiting for its next run"
+    elif any(manual_only(f) for f in feeds or (name,)):  # plugin API 2.5: its source forbids automated collection
+        state, why = "idle", "manual downloads only: nothing is fetched; it reads the files you import"
     else:
         state, why = "idle", "nothing waiting"
     feed_rows = []

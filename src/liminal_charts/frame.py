@@ -73,6 +73,8 @@ class ChartsApp(Platform):
             "keys_set": "whether its keys are set (never their values), for its state and its Setup",
             "plan_state": "each plan variable with where it came from, for its Plan",
             "api_facts": "what it learned of the APIs it attaches to, for its External API (liminal_libs.apis.facts_of)",
+            "wanted": "the files a manual feed wants and does not hold, for its Manual download part (plugin API 2.5)",
+            "check_file": "a file you gave it checked before it is imported (POST /api/plugins/manual/import)",
         },
         "publisher": {
             "api_facts": "what it learned of the APIs it attaches to, for its External API (liminal_libs.apis.facts_of)",
@@ -93,7 +95,7 @@ class ChartsApp(Platform):
     }
     ATTRIBUTES = {  # read, never called
         "feed": ("name", "title", "about", "origin", "version", "api", "apis", "signup", "keys", "archival", "kind",
-                 "assets", "keyless", "limits", "has_scan", "plan_note", "options", "plan_choices"),
+                 "assets", "keyless", "limits", "has_scan", "plan_note", "options", "plan_choices", "manual"),
         "publisher": ("name", "apis"),
         "assistant": ("name", "title", "about", "origin", "version", "api", "apis", "signup", "keys", "vendor", "caps",
                       "default_model", "free_plan", "has_scan", "plan_note", "options", "plan_choices"),

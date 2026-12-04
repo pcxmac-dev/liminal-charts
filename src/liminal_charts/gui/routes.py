@@ -102,6 +102,8 @@ _GETS = (
     ("/api/requests", "the fetcher's requests, as the Fetcher view shows them, with its status"),
     ("/api/plugin-fetching", "a plugin's fetching status for its page: its state, queue, feeds, limits, runs, log"),
     ("/api/plugin-stores", "a plugin's stores by data type for its page: its engines, its pick, a move's progress"),
+    ("/api/plugins/manual", "a manual feed's Manual download part (?name): the files it wants and holds, its imports, the "
+                            "folders looked in (plugin API 2.5; nothing is fetched)"),
     ("/api/datasets", "the research datasets: what is held, its span, files fetched and closed, quality"),
     ("/api/dataset/series", "a dataset's series (or the COT report's markets) for the viewer's picker"),
     ("/api/dataset/values", "a dataset series' values"),
@@ -126,6 +128,12 @@ _WRITES = (
     ("POST", "/api/plugins/plan", "a plugin's plan set {plugin, variable, value}"),
     ("POST", "/api/plugins/key", "a plugin's key kept through the login {plugin, variable, value}: never shown back"),
     ("POST", "/api/plugins/store", "a plugin's store picked for a data type {plugin, type, engine}"),
+    ("POST", "/api/plugins/manual/find", "a manual feed's files found in your download folders {plugin, days}: one level, "
+                                         "recent, names only"),
+    ("POST", "/api/plugins/manual/import", "a file you downloaded copied in and checked {plugin, folder, name, size, mtime} "
+                                           "or {plugin, path}: yours stays where it is"),
+    ("POST", "/api/plugins/manual/folders", "a folder of yours to look in added or removed {add} or {remove}, kept through "
+                                            "your login"),
     ("POST", "/api/plugins/rescan", "the plugins scanned again (?name: one)"),
     ("POST", "/api/plugins/recheck", "a publisher checked again (?name)"),
     ("POST", "/api/plugins/pause", "a publisher paused or resumed (?name, ?on)"),

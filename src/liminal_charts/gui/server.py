@@ -1627,6 +1627,33 @@ class ChartApp:
             duck = duckdb.__version__
         return {"sqlite": sqlite3.sqlite_version, "duckdb": duck, "mongodb": mongo.status(self.store.path.parent)}
 
+    # -- manual downloads (0.2.24; liminal-libs 1.114.0, plugin API 2.5: gui/manual.py) ------------------------------
+    def manual_view(self, name: str, handler=None) -> dict:
+        """A manual feed's Manual download part (GET /api/plugins/manual?name=): the files it wants, held and imported,
+        the folders looked in (the person's own read through their login)."""
+        from . import manual
+
+        return manual.view(self, name, self.frame.user_login(handler) if handler is not None else self.login)
+
+    def manual_find(self, body: dict, handler=None) -> dict:
+        """Its files in the person's download folders (POST /api/plugins/manual/find): one level, recent, names only."""
+        from . import manual
+
+        return manual.find(self, body, self.frame.user_login(handler) if handler is not None else self.login)
+
+    def manual_import(self, body: dict, handler=None) -> dict:
+        """A file found, or given by its path, copied in and checked (POST /api/plugins/manual/import); the plugins'
+        view asked again and the fetcher asked for a pass (its run reads it)."""
+        from . import manual
+
+        return manual.import_(self, body, self.frame.user_login(handler) if handler is not None else self.login)
+
+    def manual_folders(self, body: dict, handler=None) -> dict:
+        """A folder of the person's added or removed (POST /api/plugins/manual/folders), kept through their login."""
+        from . import manual
+
+        return manual.folders(self, body, self.frame.user_login(handler) if handler is not None else self.login)
+
     def plugin_stores(self, name: str) -> dict:
         """A plugin's stores by data type for its page (stores.py): each with its engines, its pick,
         where it should be and is, and how far a move has gone; and the engines here."""
@@ -2301,6 +2328,17 @@ def make_handler(app: ChartApp, port_ref: list[int]):
                         return self._json({"error": str(e)}, HTTPStatus.NOT_FOUND)
                     except (ValueError, RuntimeError) as e:
                         return self._json({"error": str(e)}, HTTPStatus.CONFLICT)
+                if method == "POST" and parts[:4] == ["", "api", "plugins", "manual"] and parts[4:] in (
+                        ["find"], ["import"], ["folders"]):  # a manual feed's files (gui/manual.py; plugin API 2.5)
+                    from .manual import Refused
+
+                    do = {"find": app.manual_find, "import": app.manual_import, "folders": app.manual_folders}[parts[4]]
+                    try:
+                        return self._json(do(body, self))
+                    except Refused as e:
+                        return self._json({"error": e.words}, e.status)
+                    except RuntimeError as e:
+                        return self._json({"error": str(e)}, HTTPStatus.CONFLICT)
                 if method == "POST" and parts == ["", "api", "plugins", "rescan"]:
                     name = parse_qs(urlparse(self.path).query).get("name", [None])[-1] or None
                     try:
@@ -2451,6 +2489,13 @@ def make_handler(app: ChartApp, port_ref: list[int]):
                     return self._json(app.venues())
                 if url.path == "/api/plugins":
                     return self._json(app.plugins())
+                if url.path == "/api/plugins/manual":  # a manual feed's Manual download part (gui/manual.py)
+                    from .manual import Refused
+
+                    try:
+                        return self._json(app.manual_view(q.get("name", ""), self))
+                    except Refused as e:
+                        return self._json({"error": e.words}, e.status)
                 if url.path == "/api/ai/evaluations":
                     return self._json(app.evaluations(q))
                 if url.path == "/api/venue":

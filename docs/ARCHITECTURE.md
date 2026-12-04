@@ -669,7 +669,14 @@ A plugin that fails to load is left out and reported (`plugins`), never fatal.
     (`GET /api/auditor`, `POST /api/auditor/run`: liminal-integrator 1.13.0), which this app's data API
     leaves to its frame like the Databases view's forms. A plugin written for 2.0 to 2.3 loads
     unchanged.
-  - **What a plugin may rely on (API 1.0; 2.0: the classes; 2.1: the data specs; 2.2: what it attaches to; 2.3: the database plugins; 2.4: the auditors' plugin)**, and nothing else of `liminal`:
+  - **2.5** (2026-12-03; the user: "in the case where downloading automatically is forbidden, allow for the
+    plugin tab, to either download them manually, or to proxy to a browser to allow manually downloading,
+    and then searching the computer for the recent download") is the manual feed (liminal-libs 1.114.0,
+    `sources/manual.py` and `downloads.py`): a feed whose source's terms forbid automated collection
+    declares `manual` (a `ManualDownloads`) and gives `wanted()` and `check_file()`; its client sends
+    nothing (`ManualClient`). plugin-integrator-b3 0.4.0 is the first. A plugin written for 2.0 to 2.4
+    loads unchanged.
+  - **What a plugin may rely on (API 1.0; 2.0: the classes; 2.1: the data specs; 2.2: what it attaches to; 2.3: the database plugins; 2.4: the auditors' plugin; 2.5: the manual feed)**, and nothing else of `liminal`:
     `sources.registry`: `PLUGIN_API`, `RECORD_API`, `FeedPlugin`, `Plugin`, `Provider`, `KeyVar`,
     `Scanned`, and `Report`, `Limits`, `Capability` for a `reporter`; the helpers `limiter`,
     `machine_caps`, `public_client`, `minute_window`. `sources.plugin`: the same classes and records.
@@ -1501,6 +1508,29 @@ runs). Tests only: the app's own code did not change.
   1.113.0's series listing groups the change log (`changes`, pruned to its few days) in place of a seek per series,
   so the test's "no COUNT or GROUP BY" now leaves out a query on `changes`; a count or grouping over the bars still
   fails it (checked: a `GROUP BY` over `bars` put into the summary fails the test, on 1.113.0).
+
+### Manual downloads (0.2.24, 2026-12-03)
+
+The user, 2026-12-03: "in the case where downloading automatically is forbidden, allow for the plugin tab, to either
+download them manually, or to proxy to a browser to allow manually downloading, and then searching the computer for
+the recent download". B3's terms forbid automated collection, so plugin-integrator-b3 0.4.0 downloads nothing; on
+liminal-libs 1.114.0 (plugin API 2.5) its page takes its files by hand.
+
+- **The Manual download part** (`gui/manual.py`, `plugins.js` `manualHtml`): after Setup, for a feed that declares
+  `manual`. It says why automatic downloads are off (with the terms' links), lists the files it wants as links that
+  open in the browser showing the page (so the download lands in that computer's Downloads; this server fetches
+  nothing), finds its files in the download folders when Find my downloads is pressed (one level, changed in the
+  last 7, 30 or 90 days, names only), and imports the one picked, or a file given by its full path: copied in and
+  checked, the person's file left where it is. Replacing a file held asks first (`window.confirm`), as removing a
+  folder of theirs does. Their own folders are kept through their login. The head line ends "· manual downloads
+  only"; the Limits part shows the plugin's own words; the Fetching part's idle line says nothing is fetched.
+- **Routes** (`gui/routes.py`): `GET /api/plugins/manual?name=`, `POST /api/plugins/manual/find`, `/import` and
+  `/folders`; a refusal is answered with its own status (400, 404, 409, 413, 422, 507). Offline copies find and
+  import; adding folders is refused there, and a read-only copy imports nothing.
+- **The frame** (`frame.py`): `CALLS["feed"]` gains `wanted` and `check_file`, `ATTRIBUTES["feed"]` gains `manual`.
+- Tests: tests/test_manual_downloads.py (new; the app's methods on a tmp data folder and a tmp folder standing in for
+  Downloads, nothing served or sent), and the pins in test_plugins.py (plugin API 2.5, B3 0.4.0 on 2.5). The page's
+  part was checked in headless Edge over its pipes on a file:// stand-in page, network off (44 checks).
 
 ## State (2026-10-24)
 

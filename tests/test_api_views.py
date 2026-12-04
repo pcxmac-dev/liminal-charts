@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 from liminal_libs.apps import App, EnvironmentLogin
 from liminal_libs.storage import Store
 
-from liminal_charts.gui import plugins as plugins_view, web
+from liminal_charts.gui import manual as gui_manual, plugins as plugins_view, web
 from liminal_charts.gui.front import Front, make_front_handler
 from liminal_charts.gui.server import ChartApp, make_handler
 
@@ -214,6 +214,15 @@ def test_what_the_charts_say_they_call_and_read_on_a_plugin_is_what_the_plugins_
              "auditor": ("_auditor_entry", "_options")}
     for kind, names in kinds.items():
         calls, attrs = _named_on(names, source, "p")
+        if kind == "feed":  # a manual feed's two hooks, called through the library by gui/manual.py (0.2.24, API 2.5)
+            from liminal_libs.sources import manual as lib_manual
+
+            hooks = {"wanted", "check_file"}
+            assert all(f".{h}(" in inspect.getsource(lib_manual) for h in hooks)
+            assert "from liminal_libs.sources import manual" in inspect.getsource(gui_manual)
+            calls |= hooks
+            assert '"manual": manual.entry(p)' in source  # its declaration, read through the library (manual.declared)
+            attrs |= {"manual"}
         assert set(ChartsApp.CALLS[kind]) == calls, kind
         assert set(ChartsApp.ATTRIBUTES[kind]) == attrs, kind
     calls, attrs = _named_on(("publishers",), inspect.getsource(server.ChartApp), "obj")

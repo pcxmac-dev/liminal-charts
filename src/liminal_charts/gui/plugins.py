@@ -43,6 +43,7 @@ from dataclasses import replace
 from datetime import date, datetime
 
 from liminal_libs.sources import apis as apis_mod
+from liminal_libs.sources import manual
 from liminal_libs.sources import providers
 from liminal_libs.sources.registry import (PLUGIN_API, assistants, auditors, database_row, errors, key_row, label,
                                           plugin_databases, plugin_feeds, plugin_keys, plugin_of, publisher_parts,
@@ -303,7 +304,10 @@ def view(store, settings, feeds: dict, scheme, scans: dict, running: dict | None
                       "perRun": view_.max_requests_per_run},
             "watched": sum(n for (feed, _), n in counts.items() if feed == name),
             "delivery": delivery, "load": round(scheme.load.get(name, 0.0), 3),
+            "manual": manual.entry(p),  # plugin API 2.5: its source forbids automated collection (None for the rest)
         }
+        if entries[name]["manual"] is not None:  # its Limits: its own words (nothing is asked of its server)
+            entries[name]["limits"] = {"published": p.limits}
     out = [_fold(e, [entries[n] for n in plugin_feeds(name)[1:]]) for name, e in entries.items() if plugin_of(name) == name]
     out += [_assistant_entry(p, store, settings, scans, running) for p in assistants().values()]
     out += [_auditor_entry(p, store, settings) for p in auditors().values()]  # the auditors' plugin (2.4)

@@ -1,0 +1,274 @@
+"""The Plugins view's Manual download part (0.2.24; liminal-libs 1.114.0, plugin API 2.5): B3's entry says it takes
+files by hand, its part lists the files it wants, finds them in a tmp folder standing in for Downloads, imports the one
+picked or one given by its path into a tmp data folder, and keeps a person's own folders through a stand-in login.
+The app's methods are called as the routes call them: nothing is served, started, sent or read of the real profile."""
+from __future__ import annotations
+
+import io
+import os
+import socket
+import time
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from liminal_libs import downloads
+from liminal_libs.config import load_settings
+from liminal_libs.sources import manual as lib_manual
+from liminal_libs.storage import Store
+
+from liminal_charts.frame import ChartsApp
+from liminal_charts.gui import manual, queue
+from liminal_charts.gui.server import ChartApp
+
+STATIC = Path(__file__).resolve().parents[1] / "src/liminal_charts/gui/static"
+
+
+@pytest.fixture(autouse=True)
+def nothing_sent(monkeypatch):
+    def refuse(*a, **k):
+        raise AssertionError("a test of the Manual download part sent something")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+
+def _record(code="PETR4", day="20261030") -> str:
+    """A COTAHIST record (245 characters), PETR4 on 2026-10-30 by default."""
+    s = [" "] * 245
+
+    def put(a, b, text, number=False):
+        width = b - a + 1
+        s[a - 1:b] = list(str(text).zfill(width) if number else str(text).ljust(width)[:width])
+
+    put(1, 2, "01"); put(3, 10, day); put(11, 12, "02"); put(13, 24, code); put(25, 27, "010")  # noqa: E702
+    put(28, 39, "PETROBRAS"); put(40, 49, "PN      N2"); put(53, 56, "R$"); put(57, 69, 5245, True)  # noqa: E702
+    put(70, 82, 5366, True); put(83, 95, 5236, True); put(96, 108, 5288, True); put(109, 121, 5271, True)  # noqa: E702
+    put(122, 134, 5270, True); put(135, 147, 5271, True); put(148, 152, 77862, True)  # noqa: E702
+    put(153, 170, 61743200, True); put(171, 188, 5288 * 61743200, True); put(189, 201, 0, True)  # noqa: E702
+    put(202, 202, "0"); put(203, 210, "99991231"); put(211, 217, 1, True); put(218, 230, 0, True)  # noqa: E702
+    put(231, 242, "BRPETRACNPR6"); put(243, 245, "230")  # noqa: E702
+    return "".join(s)
+
+
+def _daily(day="20261030") -> bytes:
+    """A session's COTAHIST zip as B3 makes it: header, one record, trailer; CRLF, latin-1."""
+    member = f"COTAHIST_D{day[6:8]}{day[4:6]}{day[:4]}.TXT"
+    lines = [f"00COTAHIST.{day[:4]}BOVESPA {day}".ljust(245), _record(day=day),
+             f"99COTAHIST.{day[:4]}BOVESPA {day}{'1'.zfill(11)}".ljust(245)]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(member, ("\r\n".join(lines) + "\r\n").encode("latin-1"))
+    return buf.getvalue()
+
+
+class Login:
+    """A stand-in login that keeps the signed-in person's settings (the preference pairs)."""
+
+    keeps_settings = True
+    signed_in = True
+
+    def __init__(self):
+        self.kept: dict = {}
+
+    def setting(self, name):
+        return self.kept.get(name)
+
+    def keep_setting(self, name, value, kind=None, label=""):
+        self.kept[name] = value
+
+
+@pytest.fixture
+def downloads_here(tmp_path, monkeypatch):
+    """A tmp folder standing in for the person's Downloads; their own folders read through the login given."""
+    dl = tmp_path / "Downloads"
+    dl.mkdir()
+
+    def folders(login=None, **_):
+        mine = [downloads.Folder(downloads.token_of(p), p.name, "you", p, p.is_dir()) for p in downloads.added(login)]
+        return [downloads.Folder(downloads.token_of(dl), "Downloads", "windows", dl, True), *mine]
+
+    monkeypatch.setattr(downloads, "folders", folders)
+    return dl
+
+
+@pytest.fixture
+def app(tmp_path, downloads_here):
+    data = tmp_path / "data"
+    data.mkdir()
+    with Store(data / "liminal.db", check_same_thread=False) as store:
+        a = ChartApp(store, settings=load_settings(env={"LIMINAL_DB": str(data / "liminal.db")}, env_file=None))
+        a.asked = []
+        a.ask_pass = lambda: a.asked.append(1) or True  # the fetcher asked for a pass: recorded, nothing sent
+        yield a
+
+
+def test_b3s_entry_says_it_takes_files_by_hand_and_the_rest_do_not(app):
+    out = app.plugins()
+    by = {p["name"]: p for p in out["plugins"] if not p.get("ai") and not p.get("audit")}
+    m = by["b3"]["manual"]
+    assert "forbid automated collection" in m["reason"] and [t["url"][:8] for t in m["terms"]] == ["https://"] * 2
+    assert m["page"]["url"].startswith("https://") and {k["name"] for k in m["kinds"]} == {"daily", "yearly"}
+    assert set(by["b3"]["limits"]) == {"published"} and by["b3"]["limits"]["published"]  # its own words, nothing asked
+    assert all(p["manual"] is None for n, p in by.items() if n != "b3")
+    assert "wanted" in ChartsApp.CALLS["feed"] and "check_file" in ChartsApp.CALLS["feed"]
+    assert "manual" in ChartsApp.ATTRIBUTES["feed"]
+    st = queue.plugin_status(app._status_store, app.settings, app.store.path, "b3")
+    assert st["state"] == "idle" and st["why"].startswith("manual downloads only: nothing is fetched")
+
+
+def test_the_part_lists_what_it_wants_and_where_it_looks(app, downloads_here):
+    v = app.manual_view("b3")
+    assert v["plugin"] == "b3" and v["canImport"] is True and v["why"] in (None, "")
+    assert v["wanted"] and all(w["url"].startswith("https://") and w["name"].startswith("COTAHIST_") for w in v["wanted"])
+    assert v["held"] == {"files": 0, "bytes": 0, "kinds": []} and v["imports"] == []
+    assert [f["path"] for f in v["folders"]] == [str(downloads_here)] and v["folders"][0]["removable"] is False
+    assert v["recentChoices"] == [7, 30, 90] and v["recentDays"] == 7
+    with pytest.raises(LookupError, match="takes no files by hand"):
+        app.manual_view("massive")
+    with pytest.raises(LookupError, match="no plugin named"):
+        app.manual_view("nobody")
+
+
+def test_a_file_found_in_your_downloads_is_imported_and_yours_stays(app, downloads_here):
+    mine = downloads_here / "COTAHIST_D30102026 (1).ZIP"
+    mine.write_bytes(_daily())
+    (downloads_here / "COTAHIST_D30102026.ZIP.crdownload").write_bytes(b"x")
+    (downloads_here / "notes.txt").write_text("not its")
+    got = app.manual_find({"plugin": "b3", "days": 30})
+    assert got["days"] == 30 and [r["name"] for r in got["found"]] == ["COTAHIST_D30102026 (1).ZIP"]
+    row = got["found"][0]
+    assert (row["canonical"], row["first"], row["last"], row["held"]) == ("COTAHIST_D30102026.ZIP", "2026-10-30",
+                                                                          "2026-10-30", None)
+    assert isinstance(row["mtime"], str) and "path" not in row and str(downloads_here) not in str(got["found"])
+    assert got["looked"][0]["matched"] == 1 and got["skipped"]["partial"] == 1
+    assert app.manual_find({"plugin": "b3", "days": 12})["days"] == 7  # not a choice: the default
+    out = app.manual_import({"plugin": "b3", **{k: row[k] for k in ("folder", "name", "size", "mtime")}})
+    assert out["imported"]["name"] == "COTAHIST_D30102026.ZIP" and "sha256" not in out["imported"]
+    assert out["asked"] is True and app.asked == [1] and out["said"].endswith("B3's run is asked now.")
+    held = Path(app.settings.db_path).parent / "sources" / "b3" / "daily" / "COTAHIST_D30102026.ZIP"
+    assert held.read_bytes() == _daily() and mine.read_bytes() == _daily()  # yours stays where it is
+    # the same file again: nothing changed, nothing asked
+    again = app.manual_find({"plugin": "b3", "days": 30})["found"][0]
+    assert again["held"]["last"] == "2026-10-30"
+    same = app.manual_import({"plugin": "b3", **{k: again[k] for k in ("folder", "name", "size", "mtime")}})
+    assert same["imported"]["same"] is True and same["asked"] is False and app.asked == [1]
+    v = app.manual_view("b3")
+    assert v["held"]["files"] == 1 and v["imports"][0]["name"] == "COTAHIST_D30102026.ZIP"
+
+
+def test_a_file_changed_since_it_was_found_or_gone_is_refused(app, downloads_here):
+    mine = downloads_here / "COTAHIST_D30102026.ZIP"
+    mine.write_bytes(_daily())
+    row = app.manual_find({"plugin": "b3"})["found"][0]
+    later = time.time() + 60
+    os.utime(mine, (later, later))
+    with pytest.raises(lib_manual.Refused) as e:
+        app.manual_import({"plugin": "b3", **{k: row[k] for k in ("folder", "name", "size", "mtime")}})
+    assert e.value.status == 409
+    mine.unlink()
+    with pytest.raises(lib_manual.Refused) as e:
+        app.manual_import({"plugin": "b3", **{k: row[k] for k in ("folder", "name", "size", "mtime")}})
+    assert e.value.status == 404
+    for bad in ({"plugin": "b3"}, {"plugin": "b3", "folder": "x", "name": "y", "size": "big", "mtime": "1"},
+                {"plugin": "b3", "path": 5}):
+        with pytest.raises(ValueError):
+            app.manual_import(bad)
+
+
+def test_a_file_by_its_path_from_anywhere_is_checked_first(app, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    good = elsewhere / "cotahist_d29102026.zip"
+    good.write_bytes(_daily("20261029"))
+    out = app.manual_import({"plugin": "b3", "path": str(good)})
+    assert out["imported"]["name"] == "COTAHIST_D29102026.ZIP" and good.exists()
+    bad = elsewhere / "COTAHIST_D28102026.ZIP"
+    bad.write_bytes(b"not a zip at all")
+    with pytest.raises(lib_manual.Refused) as e:
+        app.manual_import({"plugin": "b3", "path": str(bad)})
+    assert e.value.status == 422
+    with pytest.raises(lib_manual.Refused) as e:
+        app.manual_import({"plugin": "b3", "path": "relative/COTAHIST_D28102026.ZIP"})
+    assert e.value.status == 400
+
+
+def test_your_own_folders_are_kept_through_your_login(app, tmp_path, monkeypatch):
+    login = Login()
+    monkeypatch.setattr(app, "login", login)
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    got = app.manual_folders({"add": str(mine)})
+    assert [f["path"] for f in got["folders"]][-1] == str(mine) and got["folders"][-1]["removable"] is True
+    assert login.kept[downloads.PAIR] == [str(mine)] and "sign-in" in got["kept"]
+    with pytest.raises(lib_manual.Refused) as e:
+        app.manual_folders({"add": str(mine)})
+    assert e.value.status == 409  # looked in already
+    with pytest.raises(lib_manual.Refused) as e:
+        app.manual_folders({"add": str(tmp_path / "not-there")})
+    assert e.value.status == 404
+    assert app.manual_folders({"remove": str(mine)})["folders"][-1]["origin"] == "windows"
+    assert login.kept[downloads.PAIR] == [] and mine.is_dir()  # nothing in it touched
+    with pytest.raises(ValueError):
+        app.manual_folders({})
+
+
+def test_offline_and_read_only_copies(tmp_path, downloads_here, monkeypatch):
+    data = tmp_path / "ro"
+    data.mkdir()
+    with Store(data / "liminal.db", check_same_thread=False) as store:
+        off = ChartApp(store, settings=load_settings(env={"LIMINAL_DB": str(data / "liminal.db"), "LIMINAL_OFFLINE": "1"},
+                                                     env_file=None))
+        with pytest.raises(RuntimeError, match="offline"):
+            off.manual_folders({"add": str(tmp_path)})
+        assert off.manual_find({"plugin": "b3"})["found"] == []  # finding sends nothing: it works offline
+        ro = ChartApp(store, settings=load_settings(env={"LIMINAL_DB": str(data / "liminal.db"), "LIMINAL_READONLY": "1"},
+                                                    env_file=None))
+        v = ro.manual_view("b3")
+        assert v["canImport"] is False and "reads only" in v["why"]
+        assert ro.manual_find({"plugin": "b3"})["found"] == []  # it may look
+        (tmp_path / "COTAHIST_D30102026.ZIP").write_bytes(_daily())
+        with pytest.raises(lib_manual.Refused) as e:
+            ro.manual_import({"plugin": "b3", "path": str(tmp_path / "COTAHIST_D30102026.ZIP")})
+        assert e.value.status == 409
+        with pytest.raises(RuntimeError, match="offline"):  # a read-only copy is offline too (config.load_settings)
+            ro.manual_folders({"add": str(tmp_path)})
+
+
+def test_the_routes_answer_a_refusal_with_its_own_status():
+    import inspect
+
+    from liminal_charts.gui import server
+
+    src = inspect.getsource(server.make_handler)
+    assert 'parts[:4] == ["", "api", "plugins", "manual"]' in src and '["find"], ["import"], ["folders"]' in src
+    assert src.count("except Refused as e:") >= 2 and 'return self._json({"error": e.words}, e.status)' in src
+    assert 'if url.path == "/api/plugins/manual":' in src
+    assert manual.Refused is lib_manual.Refused is downloads.Refused
+
+
+def test_the_page_draws_the_part_after_setup_and_writes_with_the_header():
+    js = (STATIC / "plugins.js").read_text(encoding="utf-8")
+    assert "${setupHtml(p.name, p.keys)}${p.manual ? manualHtml(p) : ''}${fetchingHtml(p.name)}" in js
+    part = js.split("function manualHtml(p) {", 1)[1].split("\n  }\n", 1)[0]
+    for h in ("Manual download", "Files it wants", "A file by its path", "Folders looked in", "Held here"):
+        assert f"<h4>{h}</h4>" in part, h
+    assert '<span>Your downloads</span>' in part and "Find my downloads" in part and "Looking…" in part
+    assert 'target="_blank" rel="noopener noreferrer"' in js.split("const fileLink", 1)[1].split("\n", 1)[0]
+    assert "etDay(" not in part  # days as the server sent them
+    for action in ("manualFind", "manualImport", "manualFolders"):
+        body = js.split(f"async function {action}(", 1)[1].split("\n  }\n", 1)[0]
+        assert "method: 'POST', headers: WRITE_HEADERS" in body, action
+    assert "window.confirm(ask)" in js.split("async function manualImport(", 1)[1].split("\n  }\n", 1)[0]
+    assert "Stop looking in ${change.remove}? Nothing in it is touched." in js
+    for sel in ("[data-manual-find]", "[data-manual-import]", "[data-manual-path]", "[data-manual-folder-add]",
+                "[data-manual-folder-remove]"):
+        assert sel in js, sel
+    for kept in ("'input.pl-manual-path'", "'input.pl-manual-folder'", "'select.pl-manual-days'"):
+        assert kept in js.split("function paint(", 1)[1].split("\n  }\n", 1)[0], kept
+    assert "input.pl-manual-path, input.pl-manual-folder" in js  # Enter presses its row's button
+    assert "' · manual downloads only'" in js
+    for css in ("style.css", "views-touch.css"):
+        assert ".pl-setup input.pl-manual-path, .pl-setup input.pl-manual-folder, .pl-setup input.pl-key {" in (
+            STATIC / css).read_text(encoding="utf-8"), css

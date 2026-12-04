@@ -41,7 +41,7 @@ svg.spark { touch-action: pan-y; }
   /* Exchanges, Plugins, Databases (venues.js, plugins.js, databases.js) */
   .ex-bar { min-height: 40px; }
   .pl-part > summary { min-height: 40px; box-sizing: border-box; }
-  .pl-setup input.pl-key { min-width: 160px; }
+  .pl-setup input.pl-manual-path, .pl-setup input.pl-manual-folder, .pl-setup input.pl-key { min-width: 160px; }
 
   /* News and Federal (news.js, gov.js): a headline's exchange and tickers as chips, apart */
   .news-main .small a[data-exchange], .news-main .small a.tk { display: inline-flex; align-items: center; min-height: 36px;

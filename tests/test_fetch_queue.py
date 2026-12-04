@@ -299,7 +299,8 @@ def test_each_plugins_page_shows_its_fetching_first():
 
     js = (Path(__file__).resolve().parents[1] / "src" / "liminal_charts" / "gui" / "static" / "plugins.js").read_text(encoding="utf-8")
     assert "function fetchingHtml(name) {" in js and "api(`/api/plugin-fetching?name=${encodeURIComponent(name)}`)" in js
-    assert "${setupHtml(p.name, p.keys)}${fetchingHtml(p.name)}${feedsHtml(p)}" in js  # a feed plugin's, after its setup
+    # a feed plugin's, after its setup (and after a manual feed's Manual download part: 0.2.24, plugin API 2.5)
+    assert "${setupHtml(p.name, p.keys)}${p.manual ? manualHtml(p) : ''}${fetchingHtml(p.name)}${feedsHtml(p)}" in js
     assert "${pubSetupHtml(p)}${fetchingHtml(p.name)}${readsHtml(p)}" in js  # a publisher's
     assert "else { clearTimeout(timer); clearTimeout(fetchState.timer); }" in js  # nothing asked once the view is left
     assert "fetchState.timer = setTimeout(loadFetching, FETCHING_EVERY_MS);" in js
