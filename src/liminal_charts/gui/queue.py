@@ -159,6 +159,7 @@ def plugin_status(store, settings, db_path: Path, name: str, now: datetime | Non
     pause = collector.pause_state(store, now)
     kill = next((k for k in (killswitch.killed(store, n, "fetch", now) for n in (name, *feeds)) if k), None)
     running = [r for r in rows if r["state"] == "running"]
+    by_hand = any(manual_only(f) for f in feeds or (name,))  # plugin API 2.5: its source forbids automated collection
     if kill:
         state, why = "killed", kill.get("why") or ""
     elif pause:
@@ -166,9 +167,10 @@ def plugin_status(store, settings, db_path: Path, name: str, now: datetime | Non
             ("paused", f"background fetching paused until {pause['until'][:16].replace('T', ' ')} UTC")
     elif running or runs_going:
         state, why = "fetching", ", ".join(r["title"] for r in running[:3]) or f"{', '.join(map(label, runs_going))} running"
-    elif counts.get("waiting"):
-        state, why = "waiting", f"{counts['waiting']:,} waiting for its next run"
-    elif any(manual_only(f) for f in feeds or (name,)):  # plugin API 2.5: its source forbids automated collection
+    elif counts.get("waiting"):  # a manual feed's wait for the files you import: no run comes until you do
+        state, why = "waiting", (f"{counts['waiting']:,} waiting for files you import (its Manual download part lists "
+                                 "them)" if by_hand else f"{counts['waiting']:,} waiting for its next run")
+    elif by_hand:
         state, why = "idle", "manual downloads only: nothing is fetched; it reads the files you import"
     else:
         state, why = "idle", "nothing waiting"

@@ -15,15 +15,21 @@ copied in and checked before the feed's run reads it.
 
 A plugin that does not exist, or is not manual, is LookupError (404); manual.Refused is answered with its own status.
 Nothing here logs a path or the person's name for a file, and nothing is sent anywhere.
+
+An import holds the app's lock (`app._lock`, its store's) only for the ledger's read and write (the library's `lock`),
+never while the file is copied and checked: a year's check builds its index for minutes, and the app's other pages go
+on meanwhile. One import at a time (`_IMPORTING`): another asked meanwhile is refused (409), never queued behind it.
 """
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timezone
 
 from liminal_libs import downloads
 from liminal_libs.sources import manual
 
 Refused = manual.Refused
+_IMPORTING = threading.Lock()  # one import at a time: each copies and checks a file (a year's builds its index)
 
 
 def _plugin(name):
@@ -66,8 +72,8 @@ def import_(app, body: dict, login=None) -> dict:
     if body.get("path") is not None:
         if not isinstance(body["path"], str):
             raise ValueError("path must be text")
-        with app._lock:
-            imp = manual.import_path(p, app.settings, app.store, body["path"])
+        with _one_import():
+            imp = manual.import_path(p, app.settings, app.store, body["path"], lock=app._lock)
     else:
         for key in ("folder", "name"):
             if not isinstance(body.get(key), str) or not body[key]:
@@ -77,9 +83,9 @@ def import_(app, body: dict, login=None) -> dict:
         except (TypeError, ValueError):
             raise ValueError("size and mtime are a found file's numbers") from None
         where = downloads.folders(login)
-        with app._lock:
+        with _one_import():
             imp = manual.import_found(p, app.settings, app.store, where, folder=body["folder"], name=body["name"],
-                                      size=size, mtime_ns=mtime)
+                                      size=size, mtime_ns=mtime, lock=app._lock)
     covers = imp.first.isoformat() if imp.first == imp.last else f"{imp.first.isoformat()} to {imp.last.isoformat()}"
     asked = False
     if imp.same:
@@ -90,6 +96,18 @@ def import_(app, body: dict, login=None) -> dict:
         said = (f"{imp.name} imported ({_size(imp.bytes)}; {covers})" + (", replacing the one held" if imp.replaced else "")
                 + (f": {p.title}'s run is asked now." if asked else f": {p.title}'s next run reads it."))
     return {"imported": {k: v for k, v in imp.as_dict().items() if k != "sha256"}, "said": said, "asked": asked}
+
+
+class _one_import:
+    """_IMPORTING taken without waiting: an import already going makes another a refusal (409)."""
+
+    def __enter__(self):
+        if not _IMPORTING.acquire(blocking=False):
+            raise Refused("another file is being imported and checked now: import this one when it ends", 409)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        _IMPORTING.release()
 
 
 def folders(app, body: dict, login=None) -> dict:

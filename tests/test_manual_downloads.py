@@ -158,6 +158,50 @@ def test_a_file_found_in_your_downloads_is_imported_and_yours_stays(app, downloa
     assert v["held"]["files"] == 1 and v["imports"][0]["name"] == "COTAHIST_D30102026.ZIP"
 
 
+def test_an_import_holds_the_apps_lock_for_the_ledger_alone_and_one_runs_at_a_time(app, downloads_here, monkeypatch):
+    """The copy and the check (a year's builds its index for minutes) run without the app's lock, so its other pages
+    go on; another import asked meanwhile is refused, never queued (review, 0.2.24)."""
+    import threading
+
+    from liminal_libs.sources import registry
+
+    b3 = registry.get("b3")
+    check, seen = b3.check_file, {}
+
+    def watched(*a, **k):
+        got = []
+
+        def probe():  # another request's thread: the app's lock is free while the file is checked
+            got.append(app._lock.acquire(timeout=0))
+            if got[0]:
+                app._lock.release()
+
+        t = threading.Thread(target=probe)
+        t.start()
+        t.join()
+        seen["free"] = got[0]
+        with pytest.raises(lib_manual.Refused, match="another file is being imported") as e:
+            app.manual_import({"plugin": "b3", "path": str(mine)})
+        seen["second"] = e.value.status
+        return check(*a, **k)
+
+    monkeypatch.setattr(b3, "check_file", watched)
+    mine = downloads_here / "COTAHIST_D30102026.ZIP"
+    mine.write_bytes(_daily())
+    out = app.manual_import({"plugin": "b3", "path": str(mine)})
+    assert out["imported"]["name"] == "COTAHIST_D30102026.ZIP" and seen == {"free": True, "second": 409}
+    assert app.manual_view("b3")["imports"][0]["name"] == "COTAHIST_D30102026.ZIP"  # the ledger noted
+    assert manual._IMPORTING.acquire(blocking=False)  # let go after it
+    manual._IMPORTING.release()
+
+
+def test_a_manual_feeds_waiting_symbols_wait_for_your_files_not_a_run(app):
+    app.store.queue_put("b3", "b3", "bars", [{"key": "PETR4.SA"}, {"key": "VALE3.SA"}])
+    st = queue.plugin_status(app._status_store, app.settings, app.store.path, "b3")
+    assert st["state"] == "waiting" and st["why"].startswith("2 waiting for files you import")
+    assert "Manual download" in st["why"] and "next run" not in st["why"]
+
+
 def test_a_file_changed_since_it_was_found_or_gone_is_refused(app, downloads_here):
     mine = downloads_here / "COTAHIST_D30102026.ZIP"
     mine.write_bytes(_daily())

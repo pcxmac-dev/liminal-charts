@@ -1531,6 +1531,10 @@ liminal-libs 1.114.0 (plugin API 2.5) its page takes its files by hand.
 - Tests: tests/test_manual_downloads.py (new; the app's methods on a tmp data folder and a tmp folder standing in for
   Downloads, nothing served or sent), and the pins in test_plugins.py (plugin API 2.5, B3 0.4.0 on 2.5). The page's
   part was checked in headless Edge over its pipes on a file:// stand-in page, network off (44 checks).
+- The review's fixes: an import holds the app's lock only for the ledger's read and write (the library's `lock`), not
+  while the file is copied and checked, so the rest of the app answers during a year's index build; one import at a
+  time (`_IMPORTING`), another asked meanwhile refused (409). A manual feed's symbols waiting in the queue say they
+  wait for files you import (its Manual download part lists them), not for its next run.
 
 ## State (2026-10-24)
 
