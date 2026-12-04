@@ -316,3 +316,22 @@ def test_the_page_draws_the_part_after_setup_and_writes_with_the_header():
     for css in ("style.css", "views-touch.css"):
         assert ".pl-setup input.pl-manual-path, .pl-setup input.pl-manual-folder, .pl-setup input.pl-key {" in (
             STATIC / css).read_text(encoding="utf-8"), css
+
+
+def test_a_manual_feeds_own_run_starts_and_stores_what_you_imported(tmp_path, monkeypatch, capsys):
+    """0.2.25: B3's run failed at its start on the live app ("'ManualClient' object has no attribute '_limiter'"):
+    the run shared a request window its client never has. Its own run (as the fetcher starts it) now starts, and the
+    day of a file you imported is stored, with nothing sent."""
+    from liminal_charts import cli
+
+    data = tmp_path / "data"
+    held = data / "sources" / "b3" / "daily"
+    held.mkdir(parents=True)
+    (held / "COTAHIST_D30102026.ZIP").write_bytes(_daily())
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LIMINAL_DB", str(data / "liminal.db"))
+    assert cli.main(["watch", "add", "PETR4.SA"]) == 0
+    capsys.readouterr()
+    assert cli.main(["--source", "b3", "sync", "--only"]) == 0
+    out = capsys.readouterr().out
+    assert "_limiter" not in out and "failed" not in out, out

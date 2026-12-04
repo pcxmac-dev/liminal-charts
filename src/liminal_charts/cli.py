@@ -293,7 +293,9 @@ def _share_limits(client, store: Store, name: str, log) -> None:
 
     from liminal_libs.ratelimit import KvLedger, wait_key
 
-    limiter = client._limiter
+    limiter = getattr(client, "_limiter", None)
+    if limiter is None:  # a manual-only feed's ManualClient (liminal-libs 1.114.0): it sends nothing, so no window
+        return
 
     def waiting(seconds: float, reason: str) -> None:
         store.kv_set(wait_key(name), json.dumps(
