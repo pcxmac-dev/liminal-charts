@@ -318,20 +318,79 @@ def test_the_page_draws_the_part_after_setup_and_writes_with_the_header():
             STATIC / css).read_text(encoding="utf-8"), css
 
 
-def test_a_manual_feeds_own_run_starts_and_stores_what_you_imported(tmp_path, monkeypatch, capsys):
-    """0.2.25: B3's run failed at its start on the live app ("'ManualClient' object has no attribute '_limiter'"):
-    the run shared a request window its client never has. Its own run (as the fetcher starts it) now starts, and the
-    day of a file you imported is stored, with nothing sent."""
+def _cotahist(member: str, year: str, days: tuple, codes=("PETR4", "VALE3"), more: int = 0) -> bytes:
+    """A COTAHIST zip as B3 makes it: the header naming `year`, a record of each code each day, the trailer counting
+    them, plus `more` (2: the header and the trailer too, as the real COTAHIST_A2024.ZIP counts, which B3's layout
+    describes; its 2025 and 2026 files count the quotes alone)."""
+    records = [_record(code=c, day=d) for d in days for c in codes]
+    lines = [f"00COTAHIST.{year}BOVESPA {days[-1]}".ljust(245), *records,
+             f"99COTAHIST.{year}BOVESPA {days[-1]}{str(len(records) + more).zfill(11)}".ljust(245)]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(member, ("\r\n".join(lines) + "\r\n").encode("latin-1"))
+    return buf.getvalue()
+
+
+def test_a_manual_feeds_own_run_lists_what_you_imported_and_stores_its_bars(tmp_path, downloads_here, monkeypatch,
+                                                                               capsys):
+    """B3 end to end, as on the live app with its yearly files imported: the files you import are listed in the
+    directory (PETR4.SA, MIC BVMF: the symbol search finds Petrobras), a listing watched from it goes on B3, and B3's
+    own run (as the fetcher starts it) stores its days, with nothing sent.
+
+    0.2.25: B3's run failed at its start ("'ManualClient' object has no attribute '_limiter'": the run shared a
+    request window its client never has). Then (liminal-libs 1.114.1) its listings never reached the directory (they
+    waited for requests left over from its daily cap, and B3's 400 a day were all reserve), so searching PETR4 found
+    only the US ADRs; and its run said "0 rows saved" for the bars its daily-bars-first sweep stored."""
     from liminal_charts import cli
 
     data = tmp_path / "data"
-    held = data / "sources" / "b3" / "daily"
-    held.mkdir(parents=True)
-    (held / "COTAHIST_D30102026.ZIP").write_bytes(_daily())
+    data.mkdir()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("LIMINAL_DB", str(data / "liminal.db"))
-    assert cli.main(["watch", "add", "PETR4.SA"]) == 0
-    capsys.readouterr()
-    assert cli.main(["--source", "b3", "sync", "--only"]) == 0
-    out = capsys.readouterr().out
-    assert "_limiter" not in out and "failed" not in out, out
+    env = {"LIMINAL_DB": str(data / "liminal.db"), "B3_HISTORY_YEARS": "10"}  # the 2026 files kept for years to come
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    yearly, daily = downloads_here / "COTAHIST_A2026.ZIP", downloads_here / "COTAHIST_D03112026.ZIP"
+    yearly.write_bytes(_cotahist("COTAHIST_A2026.TXT", "2026", ("20261029", "20261030"), more=2))
+    daily.write_bytes(_cotahist("COTAHIST_D03112026.TXT", "2026", ("20261103",)))
+
+    def run() -> str:
+        capsys.readouterr()
+        assert cli.main(["--source", "b3", "sync", "--only"]) == 0
+        out = capsys.readouterr().out
+        assert "_limiter" not in out and "failed" not in out, out
+        return out
+
+    def imported(path) -> dict:
+        with Store(data / "liminal.db", check_same_thread=False) as store:
+            app = ChartApp(store, settings=load_settings(env=env, env_file=None))
+            app.ask_pass = lambda: True  # the fetcher asked for a pass: nothing sent
+            return app.manual_import({"plugin": "b3", "path": str(path)})["imported"]
+
+    # the year's file alone, as on the live app: its trailer's count is 2 more than its quotes, and it is taken
+    got = imported(yearly)
+    assert (got["name"], got["first"], got["last"], got["kept"]) == ("COTAHIST_A2026.ZIP", "2026-01-01", "2026-10-30", 4)
+    out = run()
+    assert "directory: 2 listings on BVMF" in out, out
+    with Store(data / "liminal.db", check_same_thread=False) as store:
+        listed = {r["ticker"]: r for r in store.directory() if r["exchange"] == "BVMF"}
+        assert set(listed) == {"PETR4.SA", "VALE3.SA"}
+        assert (listed["PETR4.SA"]["name"], listed["PETR4.SA"]["kind"]) == ("PETROBRAS PN N2", "stock")
+        assert lib_manual.directory_due(store, "b3") is None  # listed after the latest import: not held again for it
+        # watched from the directory, as the symbol search's pick is: on B3, the only feed carrying BVMF listings
+        app = ChartApp(store, settings=load_settings(env=env, env_file=None))
+        assert app.watch("PETR4.SA") == {"watched": "PETR4.SA"}
+        assert [(w["source"], w["exchange"]) for w in store.watchlist(ticker="PETR4.SA")] == [("b3", "BVMF")]
+
+    # a session's file after it: its run lists from it, and stores the watched listing's days, the year's and its own
+    assert imported(daily)["name"] == "COTAHIST_D03112026.ZIP"
+    with Store(data / "liminal.db", check_same_thread=False) as store:
+        assert lib_manual.awaiting_load(store, "b3")  # its run is held to read it
+    out = run()
+    assert "directory: 2 listings on BVMF" in out and "sync b3: 3 rows saved" in out, out
+    with Store(data / "liminal.db", check_same_thread=False) as store:
+        assert {r["ticker"] for r in store.directory() if r["exchange"] == "BVMF"} == {"PETR4.SA", "VALE3.SA"}
+        assert store.count_bars("b3", "PETR4.SA", "day") == 3
+        bars = store.load_bars(["PETR4.SA"], "day", source="b3")
+        by_day = {str(t)[:10]: c for t, c in zip(bars["time"], bars["close"])}
+        assert by_day == {"2026-10-29": 52.71, "2026-10-30": 52.71, "2026-11-03": 52.71}, by_day
+        assert store.count_bars("b3", "VALE3.SA", "day") == 0  # listed, not watched: nothing stored for it

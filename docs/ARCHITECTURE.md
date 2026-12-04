@@ -1536,6 +1536,27 @@ liminal-libs 1.114.0 (plugin API 2.5) its page takes its files by hand.
   time (`_IMPORTING`), another asked meanwhile refused (409). A manual feed's symbols waiting in the queue say they
   wait for files you import (its Manual download part lists them), not for its next run.
 
+### B3 end to end (0.2.25, 2026-12-03)
+
+On the live app, with B3's 2024, 2025 and 2026 yearly files imported, B3's run failed at its start ("'ManualClient'
+object has no attribute '_limiter'"), searching "Petrobras" or "PETR4" found only the US ADRs (PBR, PBR.A), and the
+run said "0 rows saved". Logs: Desktop/planning/logs/2026-12-03/b3-manual (e2e-*).
+
+- **Its run starts** (`cli._share_limits`): the run shared its client's request window with the other processes of
+  its account, and a manual feed's `ManualClient` has none (it sends nothing): no window is shared for it.
+- **Its listings reach the directory, and its rows are counted** (liminal-libs 1.114.1, the floor now): a manual
+  feed's listings are read from its files before its symbols (no request; until then they waited for requests left
+  over from its daily cap, and B3's were all reserve), at once after an import; the fetcher's pass holds its run once
+  more until they were read; a run's rows count the daily bars first too. Nothing in this app's code beyond the run's
+  start: the symbol search reads the directory (`Store.directory`), and a listing picked there is watched on every
+  feed that carries its exchange (`watch`): PETR4.SA on B3 alone.
+- Tests: test_manual_downloads.py's run test is end to end now: the year's file imported (its trailer counting the
+  header and itself, as the real 2024 file's does) lists PETR4.SA and VALE3.SA (MIC BVMF, PETROBRAS PN N2), PETR4.SA
+  watched from the directory goes on B3 alone, and after a session's file its run says "3 rows saved": the year's two
+  days and the session's, each close 52.71 (PETR4 on 2026-10-30, the real file's). It fails on liminal-libs 1.114.0
+  (no listing) and with the run's start fix undone. Checked on copies of the live indexes too (a tmp data folder,
+  nothing sent): 1,167 listings on BVMF, PETR4.SA's 730 days from 2024-01-02 stored in one run.
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning
