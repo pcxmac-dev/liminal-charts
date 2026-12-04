@@ -1689,6 +1689,20 @@ fetch request for PETR4.SA in the database, its B3 row never synced). Logs: Desk
   where a layout is applied; 10 minutes before); settled with none stored ends the wait at once; settled with its
   bars stored opens it.
 
+### Timestamps on every log line for performance review (0.2.29, 2026-12-04)
+
+The user, 2026-12-04: "Make sure timestamps on all logs for performance review". With liminal-libs 1.115.0 every
+line of liminal.log, and its console copy, starts `2026-12-04T00:49:16.123456-08:00 [pid 1234 sync]`: local time
+with microseconds and its offset, the writing process's id, and its source. cli.py builds its logs through
+`_log(db_path, source)`: a command's lines name it (`sync`, `derive`, `history`, `gov`, `datasets`, `pruned`, an API
+run's command), and in a host's process every line names the host (`cmd_host`: `fetcher`, `host-live`,
+`host-mongo`, `host-feed-<name>`, `host-history`), a feed's run there included. The server's lines are `charts`
+alone and `integrator` in the integrator's process; the front's `charts`. The start lines printed for the person
+are stamped too (`logs.console`). Timed (`label: 123.4 ms`): a feed's run in the sync (`sync <feed>: its run`), the
+derive command, the start's phases (the stores opened, plugins attached, the front's start), and in the library
+the sync, derive, composites, datasets, imports and each plugin's pass. The hosts and `gui` install the library's
+`logging` and traceback handlers (`logs.install`), so a record or an uncaught traceback lands stamped.
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

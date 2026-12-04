@@ -2624,11 +2624,22 @@ def make_handler(app: ChartApp, port_ref: list[int]):
     return Handler
 
 
+_SOURCE = ["charts"]  # this process's source in the log: `integrator` once serve_integrator runs here
+
+
 def _log_to(db_path):
-    """The app's log (logs/liminal.log beside the database), as the fetcher writes it."""
+    """The app's log (logs/liminal.log beside the database), as the fetcher writes it, its lines naming this
+    process's source (liminal-libs 1.115.0)."""
     from liminal_libs.logs import log_to
 
-    return log_to(db_path)
+    return log_to(db_path, source=_SOURCE[0])
+
+
+def _console():
+    """A line for the person at the console, stamped as the log's are (not written to the log)."""
+    from liminal_libs.logs import console
+
+    return console(_SOURCE[0])
 
 
 RESCAN_AFTER_START_S = 10.0  # the start's rescan waits for the first pages' requests
@@ -2643,7 +2654,7 @@ def _prepare(app: ChartApp, rescan: bool) -> None:
             try:
                 app.start_rescan()
             except (RuntimeError, LookupError) as e:  # offline, halted, one running: not this start
-                print(f"plugins not rescanned at the start: {e}", flush=True)
+                _console()(f"plugins not rescanned at the start: {e}")
 
         app.on_wake(lambda: threading.Timer(RESCAN_AFTER_START_S, rescan_now).start())
     from . import world
@@ -2674,13 +2685,19 @@ def serve(db_path: Path, port: int = 8765, open_browser: bool = True, priority: 
     fetcher in it (nothing is collected: a read-only copy, a test). The app proper is the front
     (gui/front.py), with the API in the integrator's process (serve_integrator). With `rescan` every provider
     plugin set up here scans its capabilities and plan again shortly after the first page."""
-    store = Store(db_path, check_same_thread=False)
-    app = ChartApp(store, priority, settings, reload_settings=reload_settings)
-    app.frame.attach_plugins()  # alone, the charts app holds every plugin loaded (the super app)
+    from liminal_libs.logs import timed
+
+    _SOURCE[0] = "charts"
+    log = _log_to(db_path)
+    with timed(log, "charts: the stores opened"):  # its start's phases (liminal-libs 1.115.0)
+        store = Store(db_path, check_same_thread=False)
+        app = ChartApp(store, priority, settings, reload_settings=reload_settings)
+    with timed(log, "charts: plugins attached"):
+        app.frame.attach_plugins()  # alone, the charts app holds every plugin loaded (the super app)
     _prepare(app, rescan)
     httpd = make_server(app, port)
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
-    print(f"chart app running alone at {url}  (Ctrl+C to stop)", flush=True)
+    _console()(f"chart app running alone at {url}  (Ctrl+C to stop)")
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
@@ -2706,18 +2723,23 @@ def serve_integrator(settings: Settings, port: int, *, link, open_browser: bool 
     wake and a pass go over the pipe). `frame` is the integrator as an app of the frame
     (liminal_integrator.app.IntegratorApp): this process's hold on the stock-data plugins, attached here
     with the integrator's login, and what /api/interface describes. Returns the URL served."""
+    from liminal_libs.logs import timed
+
+    _SOURCE[0] = "integrator"  # this process is the integrator's
     log = log or _log_to(settings.db_path)
     stop = stop or threading.Event()
-    store = Store(settings.db_path, check_same_thread=False)
-    app = ChartApp(store, list(settings.source_priority), settings, reload_settings=reload_settings, mode="fetcher",
-                   fetcher=link, touch=link.touch, frame=frame)
-    app.frame.attach_plugins("integrator")  # the integrator's page holds the stock-data plugins
+    with timed(log, "integrator: the stores opened"):  # its start's phases (liminal-libs 1.115.0)
+        store = Store(settings.db_path, check_same_thread=False)
+        app = ChartApp(store, list(settings.source_priority), settings, reload_settings=reload_settings,
+                       mode="fetcher", fetcher=link, touch=link.touch, frame=frame)
+    with timed(log, "integrator: plugins attached"):
+        app.frame.attach_plugins("integrator")  # the integrator's page holds the stock-data plugins
     _prepare(app, rescan)
     httpd = make_server(app, port)
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     app.frame.served = url  # where the login its frame holds says it is (under /login/)
     log(f"integrator: its page and the data API at {url}; the fetcher runs while a page is in touch")
-    print(f"the integrator's page at {url}; the fetcher runs while a page is in touch  (Ctrl+C to stop)", flush=True)
+    _console()(f"the integrator's page at {url}; the fetcher runs while a page is in touch  (Ctrl+C to stop)")
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     threading.Thread(target=link.watch_quiet, args=(stop, stop.set if until_quiet else None), name="integrator-quiet",

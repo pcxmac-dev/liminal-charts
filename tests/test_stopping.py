@@ -94,7 +94,7 @@ def test_the_extras_let_mongodb_go_after_the_stores_pass_and_end_at_a_stop(setti
     monkeypatch.setattr(stores, "settle", lambda store, gconn, folder, log: order.append("stores"))
     monkeypatch.setattr(mongo, "detach", lambda: order.append("mongo let go"))
     monkeypatch.setattr(cli, "after_sync", lambda args, s: order.append("after"))
-    monkeypatch.setattr(cli, "Logger", lambda path: (lambda line: order.append(line)))
+    monkeypatch.setattr(cli, "Logger", lambda path, source=None: (lambda line: order.append(line)))
     args = SimpleNamespace(extras_only=True, _stop=threading.Event())
     assert cli.cmd_sync(args, settings) == 0
     assert order == [("gov", args._stop), "stores", "mongo let go", "after"]

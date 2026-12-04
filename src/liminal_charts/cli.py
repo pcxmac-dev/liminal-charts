@@ -25,7 +25,7 @@ from liminal_libs.symbols import resolve
 from liminal_libs.sources import DataSource, build_source, feed_profiles, is_archive, providers, supports
 from liminal_libs.storage import COMPOSITE, Store, feeds_backup_dir
 from liminal_libs.host import attach_fetcher, wait_for_fetcher, wait_for_requests  # noqa: F401 (the fetcher's clients' side)
-from liminal_libs.logs import LOG_KEEP, LOG_MAX_BYTES, Logger  # noqa: F401
+from liminal_libs.logs import LOG_KEEP, LOG_MAX_BYTES, Logger, install as install_logs, timed  # noqa: F401
 from liminal_libs.proc import hold_until_interrupted
 from liminal_libs.sources import feed_closed as _feed_closed
 from liminal_libs.stores import HISTORY_BUDGET_S, HISTORY_LOCK, history_due  # noqa: F401
@@ -132,13 +132,31 @@ def _budget(settings: Settings, store: Store, source: str) -> int:
     return max(0, min(settings.max_requests_per_run, left_today))
 
 
+_PROCESS = [None]  # a host process's own source (cmd_host): every line it writes names it, whatever its command's
+
+
+def _log(db_path: Path, source: str | None = None) -> Logger:
+    """The database's log (logs/liminal.log beside it), each line naming `source` after its stamp and pid
+    (liminal-libs 1.115.0: `2026-12-04T00:49:16.123456-08:00 [pid 1234 sync] ...`), or in a host's process the
+    host's (a feed's run there is `host-feed-massive`'s, not `sync`'s)."""
+    return Logger(Path(db_path).parent / "logs" / "liminal.log", source=_PROCESS[0] or source)
+
+
+def _host_source(name: str) -> str:
+    """A host process's source in its log lines: `fetcher` for the fetcher (as liminal-integrator's host names
+    it), else `host-<name>` (host-live, host-mongo, host-feed-massive, host-history)."""
+    from liminal_libs import host
+
+    return "fetcher" if name == host.FETCHER else f"host-{name}"
+
+
 @contextmanager
 def api_run(args, settings: Settings, command: str, lock: bool = True) -> Iterator[tuple[DataSource, Store, Logger]]:
     """Open the store, take the lock, build a source with a hard request cap, and audit the run.
     Without `lock` (a capability scan: a few requests) it runs beside a sync: the rate windows and
     the daily caps are the machine's, held for every process alike."""
     settings = settings.for_source(args.source)  # each feed has its own plan, rate and caps
-    log = Logger(settings.db_path.parent / "logs" / "liminal.log")
+    log = _log(settings.db_path, command)
     if settings.offline:
         with Store(settings.db_path) as store:
             print(f"offline (LIMINAL_OFFLINE): nothing sent to {args.source}")
@@ -437,7 +455,7 @@ def cmd_sync(args, settings: Settings) -> int:
     if stop is None:  # 0.2.5: its TERM (SIGTERM, or its stop event on Windows), passed down to every step
         stop = args._stop = listen_for_stop()
     if getattr(args, "extras_only", False):  # the chart app's pass: its feeds are attached by the app itself
-        log = Logger(settings.db_path.parent / "logs" / "liminal.log")
+        log = _log(settings.db_path, "sync")
         _fetch_gov(settings, log, stop=stop)
         if not stop.is_set():
             _stores_pass(settings, log, history=False)
@@ -459,7 +477,7 @@ def dispatch(settings: Settings, log=None, tickers: set[str] | None = None, stop
     for until it has nothing going on (Ctrl+C lets it go: with nobody else holding it, it ends
     and each run stops at its next request). Returns 1 when the fetcher was held, 0 when none
     answered. The user, 2026-11-01: fetching goes on only while the app, or a command, is in use."""
-    log = log or Logger(settings.db_path.parent / "logs" / "liminal.log")
+    log = log or _log(settings.db_path, "sync")
     if settings.offline:
         log("sync: offline (LIMINAL_OFFLINE): nothing asked of the fetcher")
         return 0
@@ -534,7 +552,7 @@ def start_history(db_path: Path):
     if none answers (no window, a background priority once it runs). None: no answer."""
     from liminal_libs import host
 
-    return host.history_run(db_path, log=Logger(db_path.parent / "logs" / "liminal.log"))
+    return host.history_run(db_path, log=_log(db_path, "charts"))
 
 
 def _background_priority() -> None:
@@ -565,7 +583,7 @@ def cmd_history(args, settings: Settings) -> int:
                          f"{sum(m['bytes'] for m in current) / 1e9:,.2f} GB)" if current else "")
                       + (f", {len(months) - len(current)} stale" if len(months) > len(current) else ""))
         return 0
-    log = Logger(settings.db_path.parent / "logs" / "liminal.log")
+    log = _log(settings.db_path, "history")
     if settings.read_only:
         print("read-only (LIMINAL_READONLY): nothing is copied")
         return 0
@@ -681,7 +699,7 @@ def start_feed(name: str, db_path: Path):
     request. None: no answer."""
     from liminal_libs import host
 
-    return host.feed_run(name, db_path, log=Logger(db_path.parent / "logs" / "liminal.log"))
+    return host.feed_run(name, db_path, log=_log(db_path, "charts"))
 
 
 POST_LOCK = "post.lock"  # beside the database: one pass of composites and derived frames at a time
@@ -695,7 +713,7 @@ def after_sync(args, settings: Settings) -> bool:
     build is also leased (derive.take_lease), so a run's own per-symbol builds never overlap it."""
     from liminal_libs import claims, composite
 
-    logger = Logger(settings.db_path.parent / "logs" / "liminal.log")
+    logger = _log(settings.db_path, "sync")
     held = claims.try_hold(settings.db_path, claims.POST, settings.db_path.with_name(POST_LOCK),
                            what="composites and derived frames")
     if held is None:
@@ -786,7 +804,7 @@ def cmd_gov(args, settings: Settings) -> int:
     if settings.offline:
         print("this copy of the app is offline (LIMINAL_OFFLINE): nothing is fetched")
     else:
-        _fetch_gov(settings, Logger(settings.db_path.parent / "logs" / "liminal.log"),
+        _fetch_gov(settings, _log(settings.db_path, "gov"),
                    force=bool(getattr(args, "all", False)))
     db = gov.open_db(settings.db_path)
     try:
@@ -803,21 +821,21 @@ def _sync(args, settings: Settings) -> tuple[int, int]:
     names = list(providers()) if args.all_sources else [args.source]
     with Store(settings.db_path) as store:
         separated = store.kv_get("built-bars:separated:v1")
-        _note_tier(store, settings, Logger(settings.db_path.parent / "logs" / "liminal.log"))
+        _note_tier(store, settings, _log(settings.db_path, "sync"))
         paused = collector.pause_state(store)
         if paused and tickers and not paused.get("halt"):
             paused = None  # a pause leaves the open symbol's fetches; a halt stops them too
     # The live recorder is not started from here: it runs while a chart has a symbol open (the chart
     # app attaches it, live.attach), and ends once nothing has (host.py).
     if paused:
-        Logger(settings.db_path.parent / "logs" / "liminal.log")(
+        _log(settings.db_path, "sync")(
             "sync: fetching halted by you; not run" if paused.get("halt")
             else f"sync: background fetching paused by you until {paused['until'][11:16]} UTC; not run")
         return 0, 0
     if not separated:  # one-off: bars built from ticks before they were kept apart from the feeds' own
         try:
             with run_lock(settings.db_path), Store(settings.db_path) as store:
-                store.separate_built_bars(log=Logger(settings.db_path.parent / "logs" / "liminal.log"))
+                store.separate_built_bars(log=_log(settings.db_path, "sync"))
                 store.kv_set("built-bars:separated:v1", datetime.now().isoformat(timespec="seconds"))
         except Busy:  # a feed is fetching: done by a later sync, with every feed at rest
             pass
@@ -828,7 +846,7 @@ def _sync(args, settings: Settings) -> tuple[int, int]:
     for name in names:
         if config.saved_user_keys() != saved:  # a key or plan saved during the run counts from the next feed
             saved, settings = config.saved_user_keys(), load_settings()
-            Logger(settings.db_path.parent / "logs" / "liminal.log")("sync: saved keys or plans changed; read again")
+            _log(settings.db_path, "sync")("sync: saved keys or plans changed; read again")
         if args.all_sources and _feed_closed(settings, name):
             continue  # a closed feed: every symbol's archive is complete; not contacted
         args.source = name
@@ -853,8 +871,9 @@ def _sync(args, settings: Settings) -> tuple[int, int]:
                                           feeds=feed_profiles(settings), proxies=PROXIES,
                                           audits=(settings.audits_per_run, settings.audits_random_per_run),
                                           futures_per_run=settings.futures_per_run)
-                result = run.run(only=tickers, published_only=True, directory_allowance=reserve_left,
-                                 on_item=lambda t: store.set_run_current(args._run_id, t))
+                with timed(log, f"sync {name}: its run"):  # (liminal-libs 1.115.0)
+                    result = run.run(only=tickers, published_only=True, directory_allowance=reserve_left,
+                                     on_item=lambda t: store.set_run_current(args._run_id, t))
                 args._rows = result.rows
                 log(f"sync {name}: {result.rows} rows saved"
                     + (f", {result.skipped} symbols refreshed within {settings.refresh_hours:g} h left for later"
@@ -864,13 +883,13 @@ def _sync(args, settings: Settings) -> tuple[int, int]:
         except Busy:
             if tickers is None:
                 raise  # this feed's run (--only) is going already
-            Logger(settings.db_path.parent / "logs" / "liminal.log")(
+            _log(settings.db_path, "sync")(
                 f"sync {name}: fetching already; its run takes {', '.join(sorted(tickers))} next")
         except ConfigError as e:
             errors.append(f"{name}: {e}")  # feed not configured on this machine
         except Exception as e:  # noqa: BLE001 - recorded as this feed's run error (api_run); the next feeds go on
             errors.append(f"{name}: {type(e).__name__}: {e}")
-            Logger(settings.db_path.parent / "logs" / "liminal.log")(f"sync {name}: failed ({e}); next feed")
+            _log(settings.db_path, "sync")(f"sync {name}: failed ({e}); next feed")
     if not ran and errors:
         raise ConfigError("; ".join(errors))
     for e in errors:
@@ -942,7 +961,7 @@ def cmd_datasets(args, settings: Settings) -> int:
                 print(f"unknown datasets: {', '.join(unknown)} (see `datasets list`)")
                 return 1
             datasets.fetch(store, args.names or None, force=args.force,
-                           log=Logger(settings.db_path.parent / "logs" / "liminal.log"))
+                           log=_log(settings.db_path, "datasets"))
             return 0
         if args.action == "show":
             if len(args.names) not in (1, 2) or args.names[0] not in datasets.DATASETS:
@@ -1030,11 +1049,21 @@ def make_recorder(settings: Settings, locks: list, stop=None):
 
 
 def cmd_host(args, settings: Settings) -> int:
+    """_cmd_host, every line of this process naming the host (_host_source)."""
+    _PROCESS[0] = _host_source(args.name)
+    try:
+        return _cmd_host(args, settings)
+    finally:
+        _PROCESS[0] = None
+
+
+def _cmd_host(args, settings: Settings) -> int:
     """A resident host (host.py): a process that runs only while a client is attached to it, and
     ends, its data secured, once the last one has gone. `live`: the recorder (live.HOST)."""
     from liminal_libs import host, live
 
-    log = Logger(settings.db_path.parent / "logs" / "liminal.log")
+    log = _log(settings.db_path, _host_source(args.name))
+    install_logs(_host_source(args.name), log)  # its logging records and an uncaught traceback, stamped there
     # 0.2.5: a host answers its app's stop event too (Windows: a console-less pythonw hears no SIGTERM, which
     # Host.serve answers elsewhere): the integrator's for its fetcher, its feeds' runs and the closed months' copy, the
     # charts' for the recorder. MongoDB's keeper answers none: it ends once its clients have let it go
@@ -1138,9 +1167,9 @@ def _derive(store: Store, tickers, log, stop=None) -> int:
 def cmd_derive(args, settings: Settings) -> int:
     """Build every feed's candles for the time frames it does not send (5 min, 1 h, 1 day from its
     1-minute bars), marked derived; what changed since the last build, or everything the first time."""
-    with Store(settings.db_path) as store:
-        n = _derive(store, set(args.tickers) if args.tickers else None,
-                    Logger(settings.db_path.parent / "logs" / "liminal.log"))
+    log = _log(settings.db_path, "derive")
+    with Store(settings.db_path) as store, timed(log, "derive: the command"):
+        n = _derive(store, set(args.tickers) if args.tickers else None, log)
     print(f"{n:,} derived bars stored")
     return 0
 
@@ -1186,7 +1215,7 @@ def cmd_pruned(args, settings: Settings) -> int:
 
     from liminal_libs import baddata, derive
 
-    log = Logger(settings.db_path.parent / "logs" / "liminal.log")
+    log = _log(settings.db_path, "pruned")
     with Store(settings.db_path) as store:
         if args.action == "repair-ticks":
             if not args.feed:
@@ -1745,6 +1774,7 @@ def cmd_gui(args, settings: Settings) -> int:
     (nothing collected: a read-only copy, a test). A port something else holds: said, 1, nothing started."""
     from liminal_libs.apps import PortTaken
 
+    install_logs("charts", _log(settings.db_path, "charts"))  # the process's records and tracebacks, stamped
     try:
         if args.alone:
             from .gui.server import serve

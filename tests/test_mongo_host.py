@@ -79,7 +79,7 @@ def test_nothing_is_attached_without_a_server_installed_or_from_a_reading_copy(t
 def test_the_keeper_starts_the_server_for_its_clients_and_shuts_it_down_after_them(tmp_path, monkeypatch):
     settings = replace(load_settings(env={}, env_file=None), db_path=tmp_path / "liminal.db")
     events: list[str] = []
-    monkeypatch.setattr(cli, "Logger", lambda path: events.append)
+    monkeypatch.setattr(cli, "Logger", lambda path, source=None: events.append)
     monkeypatch.setattr(mongo, "binary", lambda: tmp_path / "mongod.exe")
     monkeypatch.setattr(mongo, "start", lambda data_dir, wait_s=20.0: events.append(f"started in {data_dir.name}") or 4242)
     monkeypatch.setattr(mongo, "running", lambda timeout_ms=500: events.append("pinged: answers") or True)
@@ -151,7 +151,7 @@ def test_the_keeper_starts_the_server_for_its_clients_and_shuts_it_down_after_th
 def test_the_keeper_ends_when_the_server_is_gone_and_runs_nothing_it_cannot_start(tmp_path, monkeypatch):
     settings = replace(load_settings(env={}, env_file=None), db_path=tmp_path / "liminal.db")
     events: list[str] = []
-    monkeypatch.setattr(cli, "Logger", lambda path: events.append)
+    monkeypatch.setattr(cli, "Logger", lambda path, source=None: events.append)
     monkeypatch.setattr(mongo, "binary", lambda: tmp_path / "mongod.exe")
     monkeypatch.setattr(mongo, "start", lambda data_dir, wait_s=20.0: None)  # one was running already: adopted
     monkeypatch.setattr(mongo, "running", lambda timeout_ms=500: False)  # ... and then it went (mongo stop)

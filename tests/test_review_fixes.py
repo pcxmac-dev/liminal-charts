@@ -105,3 +105,23 @@ def test_one_build_of_a_series_at_a_time(store):
     assert derive.take_lease(store, "massive", "SPCX")  # an ended process's lease is taken over
     derive.drop_lease(store, "massive", "SPCX")
     assert store.kv_json(derive.LEASE_KEY.format("massive", "SPCX"), {}) == {}
+
+
+def test_each_command_names_its_source_and_a_host_its_own(tmp_path, monkeypatch):
+    """liminal-libs 1.115.0: every line of liminal.log carries `[pid N source]` after its stamp. A command's
+    lines name it (sync, derive, history); in a host's process every line names the host (a feed's run there is
+    host-feed-NAME's), and the process's source is let go when the host ends."""
+    import re
+    from types import SimpleNamespace
+
+    log = cli._log(tmp_path / "liminal.db", "sync")
+    assert log.source == "sync" and log.path == tmp_path / "logs" / "liminal.log"
+    log("sync massive: 3 rows saved")
+    line = (tmp_path / "logs" / "liminal.log").read_text("utf-8").strip()
+    assert re.fullmatch(rf"\d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{{6}}[+-]\d\d:\d\d \[pid {os.getpid()} sync\] "
+                        r"sync massive: 3 rows saved", line)
+    seen = []
+    monkeypatch.setattr(cli, "_cmd_host", lambda args, settings: seen.append(cli._log(tmp_path / "x.db", "sync").source) or 0)
+    assert cli.cmd_host(SimpleNamespace(name="feed-massive"), None) == 0 and seen == ["host-feed-massive"]
+    assert cli.cmd_host(SimpleNamespace(name="fetcher"), None) == 0 and seen[-1] == "fetcher"
+    assert cli._log(tmp_path / "x.db", "derive").source == "derive"  # let go after the host

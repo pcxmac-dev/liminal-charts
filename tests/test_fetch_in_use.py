@@ -60,7 +60,7 @@ def _settings(tmp_path):
 def test_a_feed_host_runs_its_pass_and_stops_at_its_next_request_once_let_go(tmp_path, monkeypatch):
     settings = _settings(tmp_path)
     monkeypatch.setattr(hosting, "Host", FakeHost)
-    monkeypatch.setattr(cli, "Logger", lambda path: (lambda m: None))
+    monkeypatch.setattr(cli, "Logger", lambda path, source=None: (lambda m: None))
     FakeHost.made.clear()
     runs: list[Namespace] = []
     monkeypatch.setattr(cli, "_sync", lambda args, s: runs.append(args) or (0, 1))
@@ -81,7 +81,7 @@ def test_a_feed_host_runs_its_pass_and_stops_at_its_next_request_once_let_go(tmp
 def test_the_history_host_ends_after_the_month_in_hand_once_let_go(tmp_path, monkeypatch):
     settings = _settings(tmp_path)
     monkeypatch.setattr(hosting, "Host", FakeHost)
-    monkeypatch.setattr(cli, "Logger", lambda path: (lambda m: None))
+    monkeypatch.setattr(cli, "Logger", lambda path, source=None: (lambda m: None))
     FakeHost.made.clear()
     runs: list[Namespace] = []
     real_cmd_history = cli.cmd_history

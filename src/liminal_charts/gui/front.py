@@ -528,8 +528,11 @@ def serve_front(db_path: Path, port: int = 8765, open_browser: bool = True, log=
     (PortTaken), never traded for another (the user, 2026-11-14: "never provide ports for anything else").
     Until Ctrl+C or `stop` is set, or (0.2.5) SIGTERM or its stop event (Windows); then it ends in good order: the
     server shut down, the charts app it holds stopped (its login, what it started)."""
-    log = log or log_to(db_path)
-    front = Front(db_path, log)
+    from liminal_libs.logs import console, timed
+
+    log = log or log_to(db_path, source="charts")
+    with timed(log, "front: started"):  # its start (liminal-libs 1.115.0)
+        front = Front(db_path, log)
     stop = stop or threading.Event()
     if port and web.listening(port):  # a bind alone cannot tell on Windows (web.listening)
         log(f"front: port {port} is taken (something else answers there): the chart app is not started, nor on another port")
@@ -543,7 +546,7 @@ def serve_front(db_path: Path, port: int = 8765, open_browser: bool = True, log=
     front.url = url.rstrip("/")
     front.charts.served = url  # where the login it holds says it is (under /login/)
     log(f"front: the chart's page at {url}, its data through the integrator")
-    print(f"chart app running at {url}, its data through the integrator  (Ctrl+C to stop)", flush=True)
+    console("charts")(f"chart app running at {url}, its data through the integrator  (Ctrl+C to stop)")
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
 

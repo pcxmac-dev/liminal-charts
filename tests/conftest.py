@@ -613,3 +613,12 @@ def _refusing(monkeypatch):
             monkeypatch.setattr(os, name, refuse(f"os.{name}"))
     yield reached
     return reached
+
+
+@pytest.fixture(autouse=True)
+def this_processs_log_hooks_kept(monkeypatch):
+    """A command run here installs no logging handler or excepthook in the test process (liminal-libs 1.115.0's
+    logs.install, which the hosts and the chart app's start call): the hooks are the library's to test."""
+    from liminal_charts import cli
+
+    monkeypatch.setattr(cli, "install_logs", lambda *a, **kw: None)
