@@ -17,7 +17,7 @@ from liminal_libs import collector, killswitch
 from liminal_libs.sources import feed_profiles, providers, publishers
 from liminal_libs.sources.registry import label, manual_only, plugin_feeds, plugin_of, publisher_of, publisher_parts
 from liminal_libs.symbols import ASSETS, resolve
-from .activity import ET, fetching_feeds, limits, log_path, log_tail, symbol_status
+from .activity import STATUS_TAIL_BYTES, ET, fetching_feeds, limits, log_path, log_tail, symbol_status
 
 RESOLUTIONS = ("day", "minute", "second")  # the bars a feed sends, coarsest first
 
@@ -190,7 +190,9 @@ def plugin_status(store, settings, db_path: Path, name: str, now: datetime | Non
         except (TypeError, ValueError):
             r["seconds"] = None
     words = [*feeds, *pubs, name, *(publishers()[p].title for p in pubs)]
-    log = [line for line in log_tail(log_path(db_path), 1500) if _mentions(line, words)][-log_lines:]
+    # (a window that holds the 1,500 lines: 64 KiB held about 700 of liminal.log, and the moved file's end, days old,
+    # came before them: the T47 review's M1)
+    log = [line for line in log_tail(log_path(db_path), 1500, STATUS_TAIL_BYTES) if _mentions(line, words)][-log_lines:]
     return {"name": name, "state": state, "why": why, "running": running, "counts": counts, "rows": rows,
             "feeds": feed_rows, "limits": limit_rows, "runs": runs, "log": log, "parts": pubs,
             "paused": pause, "kill": kill}

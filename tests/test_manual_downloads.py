@@ -118,6 +118,34 @@ def test_b3s_entry_says_it_takes_files_by_hand_and_the_rest_do_not(app):
     assert st["state"] == "idle" and st["why"].startswith("manual downloads only: nothing is fetched")
 
 
+def test_a_plugins_status_lines_are_the_logs_newest_never_a_moved_files_old_end(app):
+    """T47 review M1 (0.2.31): a plugin's status looks through liminal.log's last 1,500 lines in a window that holds
+    them (256 KiB; 64 KiB held about 700): its mention 1,400 lines back is found, and the file the log was moved to
+    days ago is not read, the live log holding the 1,500 lines (before, the 64 KiB window was cut and the moved file's
+    end, days old, came right before it as the latest)."""
+    from datetime import datetime, timezone
+
+    from liminal_libs import logs
+
+    folder = app.store.path.parent / "logs"
+    folder.mkdir(exist_ok=True)
+    live = folder / "liminal.log"
+    logs.moved_name(live, datetime(2026, 11, 30, tzinfo=timezone.utc)).write_bytes(
+        b"2026-11-30T09:00:00.000000-08:00 [pid 1 integrator] b3: days old, never the latest\n")
+
+    def filler(n):
+        return b"".join(b"2026-12-04T09:%02d:%02d.000000-08:00 [pid 2 integrator] fetcher: a pass of another plugin "
+                        b"%s\n" % (i // 60 % 60, i % 60, b"." * 20) for i in range(n))
+
+    after = filler(1399)
+    live.write_bytes(filler(600) + b"2026-12-04T08:59:59.000000-08:00 [pid 2 integrator] b3: the latest mention\n"
+                     + after)
+    assert 64 * 1024 < len(after) and live.stat().st_size < 256 * 1024
+    st = queue.plugin_status(app._status_store, app.settings, app.store.path, "b3")
+    said = " ".join(st["log"])
+    assert "b3: the latest mention" in said and "days old" not in said
+
+
 def test_the_part_lists_what_it_wants_and_where_it_looks(app, downloads_here):
     v = app.manual_view("b3")
     assert v["plugin"] == "b3" and v["canImport"] is True and v["why"] in (None, "")

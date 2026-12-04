@@ -1778,8 +1778,11 @@ The user: "Keep all logs until an agent analyzes them". With liminal-libs 1.115.
 new dated name (`liminal.<its end, UTC>.log`, e.g. `liminal.20261204T091530.123456Z.log`) by a rename that never
 replaces a file; one held open is written on and moved at a later line; nothing is cut. `liminal.log.1` to `.5` from
 before stay as they are. The activity panel and each plugin's status lines (`activity.log_tail`, through the
-library's `logs.tail`) read on from the file the log was moved to a moment ago. `LOG_KEEP` is still imported; it caps
-nothing. The rotation test is now "rotated, and no line lost".
+library's `logs.tail`) read on from the file the log was moved to a moment ago, only when the log itself was read
+whole: a window that was cut is the newest there is, and no older file's end is put before it (the review's M1).
+Each plugin's status lines look through 1,500 lines in a 256 KiB window (`STATUS_TAIL_BYTES`; 64 KiB held about 700),
+and `log_tail` takes the window as `most_bytes`. `LOG_KEEP` is still imported; it caps nothing. The rotation test is
+now "rotated, and no line lost"; tests/test_manual_downloads.py holds the status window's.
 
 ## State (2026-10-24)
 

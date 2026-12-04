@@ -20,6 +20,7 @@ from liminal_libs.live import RECORDER_KEY, STATUS_KEY
 from liminal_libs.storage import Store
 
 LOG_TAIL_BYTES = 64 * 1024
+STATUS_TAIL_BYTES = 256 * 1024  # a plugin's status lines: a window that holds the 1,500 lines it looks through
 # Rough request cost of backfilling minute bars: Massive returns up to 50,000 bars per request and
 # a stock trades ~960 minutes a day including extended hours. Futures and FX trade around the clock.
 BARS_PER_REQUEST = 50_000
@@ -30,26 +31,27 @@ def log_path(db_path: Path) -> Path:
     return db_path.parent / "logs" / "liminal.log"
 
 
-def log_tail(path: Path, lines: int = 200) -> list[str]:
-    """The last lines of the log, reading only its end however large it grows; from the file it was moved to a moment
-    ago too, when it holds fewer (liminal-libs 1.115.1: `logs.tail`, every moved file kept under a dated name). Beside
-    an older library, the log's own end alone."""
+def log_tail(path: Path, lines: int = 200, most_bytes: int = LOG_TAIL_BYTES) -> list[str]:
+    """The last lines of the log, reading only its last `most_bytes` however large it grows; from the file it was
+    moved to a moment ago too, when the log, read whole, holds fewer (liminal-libs 1.115.1: `logs.tail`, every moved
+    file kept under a dated name; never an older file's end before a window that was cut). Beside an older library,
+    the log's own end alone."""
     try:
         from liminal_libs.logs import tail
     except ImportError:  # a liminal-libs before 1.115.1
         tail = None
     if tail is not None:
-        return tail(path, lines, LOG_TAIL_BYTES)
+        return tail(path, lines, most_bytes)
     try:
         with path.open("rb") as f:
             f.seek(0, 2)
             size = f.tell()
-            f.seek(max(0, size - LOG_TAIL_BYTES))
+            f.seek(max(0, size - most_bytes))
             data = f.read().decode("utf-8", errors="replace")
     except OSError:
         return []
     out = data.splitlines()
-    if size > LOG_TAIL_BYTES:
+    if size > most_bytes:
         out = out[1:]  # first line is probably cut
     return out[-lines:]
 
