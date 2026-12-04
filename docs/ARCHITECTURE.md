@@ -427,6 +427,9 @@ A plugin that fails to load is left out and reported (`plugins`), never fatal.
   A plan variable a plugin names in `scan_keeps` that a scan leaves out (it could not decide it: a probe
   failed, or its answers named no plan) keeps the last scan's finding (`cli._carried_over`, 0.2.25), with a
   row and a log line saying so; any other left-out variable falls back to the user's or the default.
+  Between a sync's weekly scans a feed plugin's optional `recheck(source, last)` is asked (plugin-integrator-
+  massive 0.4.1): a part of its last scan that waited for a market's session, asked again alone once the session
+  can tell (one request), kept at the last scan's time so the weekly scan stays due when it was.
   While a rescan runs, the Plugins view shows "scanning" on each plugin it has still to ask (the
   user, 2026-10-29), from its kept scans' times against the rescan's start; one asked in this run
   is back to its state, and a public feed with no scan keeps its own.
@@ -1563,6 +1566,20 @@ run said "0 rows saved". Logs: Desktop/planning/logs/2026-12-03/b3-manual (e2e-*
   fails with the watched listing's hold undone in liminal-libs, on liminal-libs 1.114.0
   (no listing) and with the run's start fix undone. Checked on copies of the live indexes too (a tmp data folder,
   nothing sent): 1,167 listings on BVMF, PETR4.SA's 730 days from 2024-01-02 stored in one run.
+
+### A scan part that waited for its session is rechecked by the hourly sync (2026-12-04)
+
+plugin-integrator-massive 0.4.1 reads whether indices and futures come in real time or delayed from the newest data's
+timestamps, only while the market's regular session is open by the app's calendar (`freshness.CALENDAR`); an index
+plan nothing else decided keeps the last finding and its row says "waiting for the session". The weekly scan falls at
+the same hour each week (the first sync seven days after the last), so one made on a weekend would never measure it.
+`cli._scan` asks a feed plugin's optional `recheck(source, last)` between weekly scans: the plugin asks that class
+alone (one request) once its session can tell and returns its last scan with that class's rows and plan replaced, or
+None (nothing asked, nothing kept). It is kept at the last scan's time. Plugins without `recheck` are unchanged.
+
+- **Tests** (tests/test_plugin_plans.py): a weekend scan leaves indices waiting; a sync an hour later asks nothing;
+  Monday 10:00 ET asks the index snapshot alone and finds advanced, kept at the weekly scan's time; then nothing
+  again. Fails with the recheck path undone.
 
 ### A class the scan cannot decide keeps its last finding (0.2.25, 2026-12-03)
 

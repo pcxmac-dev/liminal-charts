@@ -1505,7 +1505,11 @@ def _scan(name: str, source, store: Store, log, due_days: float | None = None, s
     """Run a provider's capability scan and keep it (sourcing.Scans.keep); with `due_days` (a sync's),
     only when the last is older and the feed has symbols to collect. A scan that fails is logged;
     the run goes on. An AI assistant's Connect is one too (`source`: its Assistant): asked, kept and
-    logged alike; the rate window below is a feed's alone (an assistant's limiter keeps its plan's)."""
+    logged alike; the rate window below is a feed's alone (an assistant's limiter keeps its plan's).
+
+    Between a sync's weekly scans, a feed plugin with a `recheck` (plugin-integrator-massive 0.4.1) is asked
+    whether part of its last scan waited for a market's session and can be asked again now (one request for that
+    part alone); what it returns is kept at the last scan's time, so the weekly scan stays due when it was."""
     from liminal_libs import sourcing
     from liminal_libs.sources.registry import assistants
 
@@ -1517,12 +1521,22 @@ def _scan(name: str, source, store: Store, log, due_days: float | None = None, s
         return
     last = sourcing.Scans.last(store, name)
     now = datetime.now().astimezone()
+    recheck = None
     if due_days is not None and last and now - datetime.fromisoformat(last["at"]) < timedelta(days=due_days):
-        return
+        recheck = getattr(p, "recheck", None) if feed else None
+        if not callable(recheck):
+            return
     if due_days is not None and not any(n for (feed, _), n in store.watch_counts().items() if feed == name):
         return  # a feed with nothing to do spends no request on its scan
     try:
-        found = p.run_scan(source, settings)
+        if recheck is not None:
+            found = recheck(source, last)  # a part that waited for its session, asked again alone; None: nothing asked
+            if found is None:
+                return
+            now = datetime.fromisoformat(last["at"])  # kept at the weekly scan's time: the next is due as it was
+            log(f"{name}: rechecked between its weekly scans (what waited for its market's session)")
+        else:
+            found = p.run_scan(source, settings)
     except (RateLimited, Unauthorized):
         raise  # the server said stop: the run ends and the feed is killed (api_run), not asked on at once
     except Exception as e:  # noqa: BLE001 - a scan must not stop the feed's run

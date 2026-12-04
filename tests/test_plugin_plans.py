@@ -180,6 +180,73 @@ def test_a_class_the_scan_cannot_decide_keeps_the_last_finding(store):
     assert not any(r[0].endswith("last finding kept") for r in kept["results"])
 
 
+def test_a_class_waiting_for_its_session_is_rechecked_by_the_hourly_sync_alone(store):
+    """plugin-integrator-massive 0.4.1 (the user, 2026-12-03: "If the exchange is open or closed, that's what matters
+    for regular session"): an index plan whose stamps could not be compared because the market was closed waits for
+    its session. The weekly scan may fall on a weekend again, so between its weekly scans the hourly sync asks the
+    plugin's `recheck`: nothing while the session cannot tell, then the index snapshot alone (one request) once it
+    can; kept at the weekly scan's time (the next stays due then), and never again once decided. Fails with the
+    recheck path in _scan undone (nothing is asked between weekly scans)."""
+    from datetime import timedelta
+
+    saturday = datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)
+    monday = datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc)  # 10:00 ET: the index session open half an hour
+    reach = {"day_3y": True, "day_6y": True, "day_11y": True, "day_21y": True, "second": True, "trades": True,
+             "quotes": True}
+    asked = []
+
+    class Source:
+        def __init__(self, now, stamp):
+            self.now, self.stamp = now, stamp
+
+        def clock(self):
+            return self.now
+
+        def plan_reach(self, ticker):
+            asked.append("stocks")
+            return reach
+
+        def index_reach(self):
+            asked.append("index")
+            return {"index_snapshot": "OK", "index_newest": int(self.stamp.timestamp()) * 10**9, "checked": self.now,
+                    "server": None}
+
+        def fx_reach(self):
+            return {"fx_day_3y": True}
+
+        def crypto_reach(self):
+            return {"crypto_trades": True}
+
+        def future_reach(self, snapshot_only=False):
+            asked.append("future")
+            return {"future_snapshot": False}
+
+    store.watch("massive", ["AAPL"], "minute")
+    _keep(store, "massive", {"MASSIVE_TIER_INDICES": "starter"})  # an earlier finding
+    cli._scan("massive", Source(saturday, saturday - timedelta(hours=26)), store, lambda *_: None)  # a weekend scan
+    kept = sourcing.Scans.last(store, "massive")
+    rows = {r[0]: r for r in kept["results"]}
+    assert "indices data: waiting for the session" in rows and kept["plan"]["MASSIVE_TIER_INDICES"] == "starter"
+    at = kept["at"]
+    asked.clear()
+    cli._scan("massive", Source(saturday + timedelta(hours=1), saturday), store, lambda *_: None, due_days=7)
+    assert asked == []  # still closed: nothing asked
+    lines = []
+    cli._scan("massive", Source(monday, monday - timedelta(seconds=2)), store, lines.append, due_days=7)
+    assert asked == ["index"]  # that class alone, one request
+    kept = sourcing.Scans.last(store, "massive")
+    assert kept["plan"]["MASSIVE_TIER_INDICES"] == "advanced" and kept["at"] == at  # the weekly scan stays due as it was
+    rows = {r[0]: r for r in kept["results"]}
+    assert "indices data: real time" in rows and "MASSIVE_TIER_INDICES: last finding kept" not in rows
+    assert "massive: rechecked between its weekly scans (what waited for its market's session)" in lines
+    assert "massive: plan found: MASSIVE_TIER_INDICES=advanced (used wherever you have not set MASSIVE_TIER_INDICES)" in lines
+    asked.clear()
+    cli._scan("massive", Source(monday + timedelta(hours=1), monday), store, lambda *_: None, due_days=7)
+    assert asked == []  # decided: not asked again before the next weekly scan
+    s = load_settings(env=KEYS, env_file=None).with_detected(sourcing.Scans.plans({"massive": kept}))
+    assert asset_tier(s.for_source("massive").tier, "index").name == "advanced"
+
+
 def test_a_plugin_without_scan_keeps_carries_nothing_over(store):
     """Only the variables a plugin names in `scan_keeps` are carried over: Alpaca's scan naming no plan leaves none."""
     alpaca = providers()["alpaca"]
