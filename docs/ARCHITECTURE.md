@@ -1712,6 +1712,38 @@ sends nowhere); `derive` is timed once (by the library); the front's line says w
 built`). `stamped.py` holds the library's helpers with stand-ins, so the app still starts beside a liminal-libs
 older than 1.115.0.
 
+### IBKR paper behind the Trading view (0.2.30, 2026-12-04; D22 M1)
+
+The broker plug-ins reach the Trading view (design: Desktop/planning/logs/2026-12-03/ibkr/design-final.md §3.4, §7.4;
+the plug-in is plugin-integrator-ibkr 0.1.0, built in `incoming/`).
+
+- **The loader** (`trading/brokers.load_brokers`): each module of the plug-ins' entry point group `liminal.providers`
+  (and the plugin directory's checkouts) that defines `BROKER` or `BROKERS` brings a broker, made once
+  (`ChartApp.brokers`) and given this app's login for its pairs (`use_login`). A broker that says it can trade live
+  (`live_capable`, `live`) or is not of the kind "broker" is refused, a second of one key too, and
+  LIMINAL_PLUGINS_LOADED is kept (a part's plugin keeps it). With none attached, IBKR stays "planned".
+- **Gate A** (`brokers.gate_a`): `LIVE_TRADING = False` and `ORDER_ACCOUNTS`, `paper-<n>` or `ibkr-DU<digits>`,
+  matched whole (`fullmatch`: the design's `^...$` lets a trailing newline by), checked first, before any broker is
+  looked up; then the broker's own report (not live, the account verified as paper), never alone. Refusals are
+  `LiveTradingOff`, now a PermissionError: 403. An account id is never in full in an error (`brokers.masked`:
+  "ibkr-DU…67").
+- **The routes**: `GET /api/trading?broker=ibkr` lists the attached broker (its status, accounts, limits and today's
+  counts, from its own view: no socket work) and reads its account outside `_paper_lock` (a broker that cannot answer
+  says why in `status`). `POST /api/trading/orders` with `broker` and `account` goes to the broker under the ticket's
+  name, `ui:<clientId>`, with the chart's newest minute close as the reference price for its limits; `POST
+  /api/trading/cancel` `{broker, account, id}` cancels a broker's order (the ✕; a DELETE stays the paper book's). A
+  broker's refusal: PermissionError 403, ValueError 400, a broker that cannot now (RuntimeError) 409. No lock of this
+  app is held while a broker waits on IB Gateway. The quiet release ends each broker's session (`close`).
+- **The page** (trading.js): a plug-in's broker tab is picked even while not ready (its status shown under the tabs);
+  its ticket carries the broker and account; its ✕ posts the cancel.
+
+Not in this step (design M1, still to do): the library's `sources/broker.py` (BrokerPlugin, `attach_registry`
+attaching brokers), the `broker_attempts` table, PaperBroker, `trade_modify` and "Cancel all Liminal orders" on the
+page, and the desk (M3). Tests: tests/test_trading_brokers.py, through the routes in memory (no port): gate A's
+allowlist with a stand-in broker that says "paper" for "ibkr-U1234567" (403, nothing reaches it), the broker's report
+after it, the order placed with `_paper_lock` free (shown by order), the loader's refusals and the selection, and,
+where the plug-in's checkout is beside them, the ticket through the real plug-in on its stand-in Gateway.
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

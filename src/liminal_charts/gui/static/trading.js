@@ -4,12 +4,14 @@
    the side panel: the brokers, each a plugin; the account, an order ticket, positions and orders.
    On the chart: the paper position's average cost and each working order's price, for the symbol
    shown. Paper is simulated here: orders fill from the stored bars by the backtests' rules
-   (trading/paper.py), matched each time this view asks. Interactive Brokers is planned; live
-   trading is off, so nothing here reaches a real account. */
+   (trading/paper.py), matched each time this view asks. Interactive Brokers' paper account comes
+   from its plug-in (D22 M1): picked by its tab, its ticket and ✕ go to it (POST /api/trading/orders
+   and /api/trading/cancel with its broker and account); live trading is off, so nothing here reaches
+   a real account. */
 (() => {
   const esc = window.LiminalIcons.esc;
   const POLL_MS = 5000;
-  const T = window.Trading = { data: null, timer: null };
+  const T = window.Trading = { data: null, timer: null, broker: 'paper' };
   const box = $('pTrading');
   const shown = () => document.body.dataset.pane === 'trading' && document.body.dataset.view === 'chart';
   const money = (v) => (v == null ? '–' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -34,9 +36,10 @@
       <div class="tr-new-act"><button type="button" id="trNewCancel">Cancel</button><button type="submit" class="primary">Open the new account</button></div>
     </form>
     <div id="trBrokers" class="tr-brokers" role="tablist" aria-label="Broker"></div>
+    <div id="trStatus" class="small down" hidden></div>
     <div class="p-muted small">Paper: simulated, filled from the stored bars. Live trading is off: nothing here reaches a real account.</div>
     <div id="trTiles" class="tr-tiles"></div>
-    <div class="p-sub">Order <span class="p-muted">paper</span></div>
+    <div class="p-sub">Order <span class="p-muted" id="trKind">paper</span></div>
     <form id="trTicket" class="tr-ticket" autocomplete="off">
       <label>Symbol <input id="trSym" required maxlength="24" ${kb('ticker', 'next')}></label>
       <label>Quantity <input id="trQty" type="number" min="0" step="any" value="100" required ${kb('decimal', 'done')}></label>
@@ -65,8 +68,12 @@
   function render() {
     const d = T.data;
     if (!d) return;
+    // a broker a plug-in brings is picked even while it is not ready (its tab says why); a planned one is not
     put('trBrokers', d.brokers.map((b) => `<button type="button" role="tab" data-broker="${esc(b.key)}"
-      class="${b.key === d.broker ? 'active' : ''}" ${b.status !== 'ready' ? 'disabled' : ''} title="${esc(b.status)}">${esc(b.label)}${b.status !== 'ready' ? ' · planned' : ''}</button>`).join(''));
+      class="${b.key === d.broker ? 'active' : ''}" ${b.status !== 'ready' && !b.attached ? 'disabled' : ''} title="${esc(b.status)}">${esc(b.label)}${b.status !== 'ready' && !b.attached ? ' · planned' : ''}</button>`).join(''));
+    $('trStatus').hidden = !d.status;
+    $('trStatus').textContent = d.status || '';
+    $('trKind').textContent = d.broker === 'paper' ? 'paper' : `${(d.brokers.find((b) => b.key === d.broker) || {}).label || d.broker} paper`;
     const a = d.account;
     const tile = (label, value, c = '') => `<div class="tile"><div class="p-muted small">${label}</div><div class="tr-big ${c}">${value}</div></div>`;
     put('trTiles', tile('Equity', money(a.equity)) + tile('Cash', money(a.cash))
@@ -84,14 +91,14 @@
         <td>${when(o.placed_at)}</td>
         <td><span class="${o.side === 'buy' ? 'up' : 'down'}">${esc(o.side)}</span> ${o.qty.toLocaleString('en-US')} ${esc(o.ticker)} ${esc(o.type)}${price}</td>
         <td class="tr-${esc(o.status)}">${esc(o.status)}${o.fill_px != null ? ` ${px(o.fill_px)}` : ''}<div class="p-muted small touch-only">${tif}${o.done_at ? ` · ${when(o.done_at)}` : ''}</div></td>
-        <td>${o.status === 'working' ? `<button data-cancel="${o.id}" title="Cancel this paper order" aria-label="Cancel this paper order">✕</button>` : ''}</td></tr>`;
+        <td>${['working', 'held'].includes(o.status) ? `<button data-cancel="${esc(String(o.id))}" title="Cancel this paper order" aria-label="Cancel this paper order">✕</button>` : ''}</td></tr>`;
     }).join('') : '<tr><td colspan="4" class="p-muted">No orders yet.</td></tr>');
   }
 
   async function load() {
     if (!shown()) return;
     try {
-      T.data = await api('/api/trading');
+      T.data = await api(T.broker && T.broker !== 'paper' ? `/api/trading?broker=${encodeURIComponent(T.broker)}` : '/api/trading');
       render();
       const sig = JSON.stringify([T.data.positions.map((x) => [x.ticker, x.qty, x.avg]),
                                   T.data.orders.filter((o) => o.status === 'working').map((o) => o.id)]);
@@ -146,6 +153,8 @@
     const ticket = { ticker: sym, source: sym === state.ticker ? state.source : '*', side,
                      qty: Number($('trQty').value), type: $('trType').value, limit: $('trLimit').value || null,
                      stop: $('trStop').value || null, tif: $('trTif').value };
+    const d = T.data || {};
+    if (d.broker && d.broker !== 'paper') Object.assign(ticket, { broker: d.broker, account: d.account?.id });  // a broker plug-in's
     const contents = JSON.stringify(ticket);
     if (!attempt || attempt.contents !== contents) attempt = { contents, id: attemptId() };
     const sent = attempt;
@@ -157,7 +166,7 @@
       const o = await apiWrite('POST', '/api/trading/orders', body);
       if (attempt === sent) attempt = null;  // placed: its name is spent
       msg.className = 'small up';
-      msg.textContent = `Paper order ${o.id}: ${o.side} ${o.qty} ${o.ticker}, ${o.status}${o.fill_px != null ? ` at ${px(o.fill_px)}` : ''}`;
+      msg.textContent = `${ticket.broker ? 'IBKR paper' : 'Paper'} order ${o.id}: ${o.side} ${o.qty} ${o.ticker}, ${o.status}${o.fill_px != null ? ` at ${px(o.fill_px)}` : ''}${o.why ? ` (${o.why})` : ''}`;
       load();
     } catch (err) {
       msg.className = 'small down';
@@ -210,9 +219,22 @@
   });
 
   box.addEventListener('click', async (e) => {
+    const tab = e.target.closest('#trBrokers button[data-broker]');
+    if (tab) {  // another broker's account: its own view, ticket and orders
+      if (tab.dataset.broker !== T.broker) { T.broker = tab.dataset.broker; T.drawn = null; load(); }
+      return;
+    }
     const c = e.target.closest('button[data-cancel]');
     if (c) {
-      try { await apiWrite('DELETE', `/api/trading/orders/${c.dataset.cancel}`); load(); } catch (err) { showError(err); }
+      const d = T.data || {};
+      try {
+        if (d.broker && d.broker !== 'paper') {  // a broker plug-in's order: by its broker and account, never the paper book's id
+          await apiWrite('POST', '/api/trading/cancel', { broker: d.broker, account: d.account?.id, id: Number(c.dataset.cancel) });
+        } else {
+          await apiWrite('DELETE', `/api/trading/orders/${c.dataset.cancel}`);
+        }
+        load();
+      } catch (err) { showError(err); }
       return;
     }
     const row = e.target.closest('tr[data-ticker]');

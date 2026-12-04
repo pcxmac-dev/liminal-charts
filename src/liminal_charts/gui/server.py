@@ -162,6 +162,10 @@ class ChartApp:
         self._recheck: tuple | None = None  # a publisher's limits recheck: (thread, {name, since})
         self._recheck_lock = threading.Lock()
         self._paper_lock = threading.RLock()  # the paper account (paper), opened on first use
+        # the broker plug-ins (trading/brokers.load_brokers: IBKR's paper account, D22 M1), found on first use; their
+        # socket work runs outside every lock of this app, _paper_lock above all (design-final.md §7.3)
+        self._brokers: dict | None = None
+        self._brokers_lock = threading.Lock()
         # (profile, layout, page) -> the newest generation of that page's saves written (update_layout), the one
         # touched longest ago dropped first past LAYOUT_SAVES_KEPT
         self._layout_saves: OrderedDict[tuple, int] = OrderedDict()
@@ -225,6 +229,11 @@ class ChartApp:
             if self._paper_store is not None:
                 self._paper_store.close()
             self._paper, self._paper_store = None, None
+        for b in list((self._brokers or {}).values()):  # a broker's session ends with the app's use (it reconnects when asked)
+            try:
+                b.close()
+            except Exception as e:  # noqa: BLE001 - one broker's failure to end keeps no store open
+                print(f"a broker plug-in did not end cleanly: {type(e).__name__}: {e}", file=sys.stderr)
         with self._monitor_lock:
             if self._monitor is not None:
                 self._monitor.stop()
@@ -1325,17 +1334,102 @@ class ChartApp:
         bars = self.window.page(source, ticker, "minute", 1, "extended", limit=1)["bars"]
         return float(bars[-1]["close"]) if bars else None
 
+    @property
+    def brokers(self) -> dict:
+        """The broker plug-ins attached here, by key (trading/brokers.load_brokers), each given this app's login for
+        its pairs; found once."""
+        with self._brokers_lock:
+            if self._brokers is None:
+                from ..trading.brokers import load_brokers
+
+                self._brokers, _ = load_brokers(self.login)
+            return self._brokers
+
     @_heavy
-    def trading(self) -> dict:
-        """The Trading view: the brokers, and the paper account (its orders matched first, from bars)."""
+    def trading(self, broker: str | None = None) -> dict:
+        """The Trading view: the brokers, and the account of the one asked for (the paper account by default, its
+        orders matched first, from bars). A broker plug-in's account is read from its own view, outside _paper_lock."""
         from ..trading.brokers import PLANNED
 
+        attached = self.brokers
+        listed = [{"key": "paper", "label": "Paper (simulated)", "live": False, "status": "ready"}]
+        for key, b in attached.items():
+            st = b.status()  # from the plug-in's view: no socket work
+            listed.append({"key": key, "label": b.label, "live": False, "attached": True,
+                           "status": st.get("status") or "not connected", "accounts": b.accounts(),
+                           "limits": st.get("limits"), "today": st.get("today")})
+        listed += [p for p in PLANNED if p["key"] not in attached]
+        if broker and broker != "paper":
+            b = attached.get(broker)
+            if b is None:
+                raise LookupError(f"no broker {broker}")
+            accounts = b.accounts()
+            account = accounts[0]["id"] if accounts else None
+            empty = {"account": {"id": account, "cash": None, "equity": None, "realized": None, "unrealized": None,
+                                 "fees": None}, "positions": [], "orders": []}
+            try:
+                view = b.summary(account) if account else {**empty, "status": "set your paper account on its page"}
+            except RuntimeError as e:  # the broker cannot answer now: its reason, in words
+                view = {**empty, "status": str(e)}
+            return {"brokers": listed, "liveTrading": False, "broker": broker, **view}
         with self._paper_lock:
             book = self.paper.summary()
-        return {"brokers": [{"key": "paper", "label": self.paper.label, "live": False, "status": "ready"}, *PLANNED],
-                "liveTrading": False, "broker": "paper", **book}
+        return {"brokers": listed, "liveTrading": False, "broker": "paper", **book}
+
+    def _reference(self, source: str, ticker: str) -> tuple[float | None, int | None]:
+        """The price this app saw for an order's symbol, and when (the newest stored minute bar's close and its end):
+        the reference for a broker's limits (design-final.md §7.7)."""
+        try:
+            if not self.window.handles(source, ticker):
+                return None, None
+            bars = self.window.page(source, ticker, "minute", 1, "extended", limit=1)["bars"]
+        except (LookupError, ValueError):
+            return None, None
+        if not bars:
+            return None, None
+        return float(bars[-1]["close"]), int(bars[-1]["timestamp"]) + 60_000
+
+    def _broker_for(self, body: dict):
+        """Gate A on the account first, before any broker is looked up; then the broker, and gate A on its report."""
+        from ..trading.brokers import gate_a
+
+        account = body.get("account")
+        gate_a(account)
+        b = self.brokers.get(str(body.get("broker") or ""))
+        if b is None:
+            raise LookupError(f"no broker {body.get('broker')!r} attached")
+        gate_a(account, b)
+        return b, account
+
+    def _broker_place(self, body: dict) -> dict:
+        """The Trading ticket's order to a broker plug-in (IBKR paper), under the ticket's name for the attempt
+        ("ui:<clientId>"): no lock of this app is held while the broker waits for its answer."""
+        b, account = self._broker_for(body)
+        client = str(body.get("clientId") or "")
+        if not client:
+            raise ValueError("a broker order needs the ticket's name for its attempt (clientId)")
+        ticker = str(body.get("ticker") or "").strip().upper()
+        source = body.get("source") or "*"
+        ref_px, ref_ms = self._reference(source, ticker)
+        order = {"ticker": ticker, "source": source, "side": body.get("side", ""), "qty": body.get("qty", 0),
+                 "type": body.get("type", "market"), "limit": body.get("limit"), "stop": body.get("stop"),
+                 "tif": body.get("tif", "day"), "reference_price": ref_px, "reference_ms": ref_ms}
+        return b.place(account, order, f"ui:{client}")
+
+    def trade_cancel_broker(self, body: dict) -> dict:
+        """A broker plug-in's working order cancelled (the Trading view's ✕ on an IBKR order)."""
+        b, account = self._broker_for(body)
+        return b.cancel(account, int(body.get("id")))
 
     def trade_place(self, body: dict) -> dict:
+        if str(body.get("broker") or "paper") != "paper" or str(body.get("account") or "").startswith("ibkr-"):
+            if str(body.get("clientId") or "").startswith("v1:"):
+                raise ValueError("a client order id beginning v1: is the Trading Desk's: name the attempt otherwise")
+            return self._broker_place(body)
+        if body.get("account") is not None:
+            from ..trading.brokers import gate_a
+
+            gate_a(body.get("account"))
         if str(body.get("clientId") or "").startswith("v1:"):
             # the Trading Desk's names (v1:<its idempotency key>): a paper order under one is a desk order, which a try
             # that ended before its record is answered with on the retry (trading/desk.py, item 14's review, A2)
@@ -2384,13 +2478,22 @@ def make_handler(app: ChartApp, port_ref: list[int]):
                         return self._json({"error": str(e)}, HTTPStatus.CONFLICT)
                 if parts[:2] == ["", "v1"]:  # the Trading Desk's client API (gui/desk.py; Monday list item 37)
                     from . import desk; return desk.serve(self, app, method, self.path, body)  # noqa: E702
-                if parts[:3] == ["", "api", "trading"]:  # paper only: live trading is off
-                    if method == "POST" and parts[3:] == ["orders"]:
-                        return self._json(app.trade_place(body), HTTPStatus.CREATED)
-                    if method == "DELETE" and len(parts) == 5 and parts[3] == "orders":
-                        return self._json(app.trade_cancel(int(parts[4])))
-                    if method == "POST" and parts[3:] == ["reset"]:
-                        return self._json(app.trade_reset(body))
+                if parts[:3] == ["", "api", "trading"]:  # paper accounts only: live trading is off
+                    try:
+                        if method == "POST" and parts[3:] == ["orders"]:
+                            return self._json(app.trade_place(body), HTTPStatus.CREATED)
+                        if method == "POST" and parts[3:] == ["cancel"]:  # a broker plug-in's order (IBKR paper)
+                            return self._json(app.trade_cancel_broker(body))
+                        if method == "DELETE" and len(parts) == 5 and parts[3] == "orders":
+                            return self._json(app.trade_cancel(int(parts[4])))
+                        if method == "POST" and parts[3:] == ["reset"]:
+                            return self._json(app.trade_reset(body))
+                    except PermissionError as e:  # gate A, or a broker's own gate: real orders are off
+                        return self._json({"error": str(e)}, HTTPStatus.FORBIDDEN)
+                    except (ValueError, LookupError):
+                        raise
+                    except RuntimeError as e:  # a broker that cannot do it now (IB Gateway not answering, halted)
+                        return self._json({"error": str(e)}, HTTPStatus.CONFLICT)
                     return self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                 # its frame's own writes (the integrator's: the database plugins' instances, the auditors' asks; and every
                 # app's Codebase, its remotes asked on the user's click: POST /api/codebase/fetch, Monday list item 15)
@@ -2527,7 +2630,7 @@ def make_handler(app: ChartApp, port_ref: list[int]):
                 if url.path == "/api/schemes":
                     return self._json(app.schemes())
                 if url.path == "/api/trading":
-                    return self._json(app.trading())
+                    return self._json(app.trading(q.get("broker")))
                 if url.path == "/api/scheme":
                     with app._view(q):
                         return self._json(app.scheme(q))
