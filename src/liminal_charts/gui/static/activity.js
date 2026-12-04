@@ -201,6 +201,15 @@
       if (asked.busy === ticker) asked.busy = null;
     }
     if (!job || job.ticker === ticker) job = next;  // a symbol opened meanwhile keeps its own
+    settledFor(next);
+  }
+
+  // A symbol the chart waits for (app.js openWhenStored: picked with nothing stored yet) whose feeds are done with it:
+  // its run ended or failed, or it is current. The chart looks once more and ends its wait if none was stored (0.2.28
+  // review), rather than looking for ten minutes at what will not come.
+  function settledFor(j) {
+    if (!j || j.ticker !== state.awaiting || !['done', 'error', 'current'].includes(j.phase)) return;
+    window.dispatchEvent(new CustomEvent('liminal:symbol-settled', { detail: { ticker: j.ticker, phase: j.phase, message: j.message || '' } }));
   }
 
   function advanceJob() {
@@ -222,6 +231,7 @@
       : { ticker: job.ticker, phase: 'done', rows: runs.reduce((n, r) => n + (r.rows || 0), 0),
           requests: runs.reduce((n, r) => n + (r.requests || 0), 0), feedCount: runs.length, since: Date.now() };
     if (job.phase === 'done' && job.rows) window.dispatchEvent(new CustomEvent('liminal:symbol-updated', { detail: job.ticker }));
+    settledFor(job);
   }
 
   function renderStatusBar() {

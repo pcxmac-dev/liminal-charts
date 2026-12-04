@@ -191,19 +191,32 @@ def test_opening_a_watched_b3_listing_with_nothing_stored_asks_its_feeds_and_ope
 def test_the_page_waits_for_a_watched_symbols_first_bars_and_asks_its_feeds_for_them():
     """The page's side of the open path (its script is also run in headless Edge on stand-ins, outside these tests):
     a pick whose /api/meta says "no data stored" is not dropped (0.2.26 showed the error and kept the symbol before
-    it): its feeds are asked for it and it opens once stored; the status bar shows the awaited symbol's fetch."""
+    it): its feeds are asked for it and it opens once stored; the status bar shows the awaited symbol's fetch. The
+    wait is not awaited by whoever picked (0.2.28 review: applyLayout held applyingLayout, and with it the layout's
+    autosave, for up to ten minutes), and it ends once its feeds are done with it with none stored (activity.js
+    liminal:symbol-settled) rather than after ten minutes."""
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     activity = (STATIC / "activity.js").read_text(encoding="utf-8")
     assert "throw Object.assign(new Error(body.error || res.statusText), { status: res.status });" in app
     select = app.split("async function selectSymbol(", 1)[1].split("\n}\n", 1)[0]
-    assert "if (!noneStored(err)) throw err;" in select and "return openWhenStored(ticker, source, pick, err);" in select
+    assert "if (!noneStored(err)) throw err;" in select
+    assert "if (!state.symbols.some((s) => s.ticker === t)) throw err;" in select  # on no watchlist: its error
+    # the wait goes on by itself: the pick returns at once (an awaited wait held a layout's apply for ten minutes)
+    assert "openWhenStored(t, source, pick).catch((e) => { if (pick === state.selectToken) showError(e); });" in select
+    assert "await openWhenStored(" not in select and "return openWhenStored(" not in select
     assert "const noneStored = (err) => err?.status === 404 && /^no data stored for /.test(String(err.message));" in app
     wait = app.split("async function openWhenStored(", 1)[1].split("\n}\n", 1)[0]
     for words in ("window.dispatchEvent(new CustomEvent('liminal:symbol-wanted', { detail: t }));",
-                  "if (!state.symbols.some((s) => s.ticker === t)) throw err;",  # on no watchlist: its error
                   "if (pick !== state.selectToken) return;",  # another pick ends the wait
+                  "window.addEventListener('liminal:symbol-settled', onSettled);",  # its feeds done with it
+                  "if (done && noneStored(e)) {",  # ... and none stored: the wait ends
+                  "window.removeEventListener('liminal:symbol-settled', onSettled);",
                   "await api('/api/meta', { source, ticker: t, adjust: state.adjust, auto: 1 });",
                   "return selectSymbol(t, source);"):
         assert words in wait, words
     assert "window.addEventListener('liminal:symbol-wanted', (e) => checkSymbol(e.detail));" in activity
     assert "if (job && (job.ticker === state.ticker || job.ticker === state.awaiting)) {" in activity
+    settled = activity.split("function settledFor(j) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "j.ticker !== state.awaiting" in settled and "['done', 'error', 'current']" in settled
+    assert "window.dispatchEvent(new CustomEvent('liminal:symbol-settled'" in settled
+    assert activity.count("settledFor(") == 3  # defined, after each priority answer, after the run's end (finishJob)

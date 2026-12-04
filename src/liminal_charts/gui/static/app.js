@@ -2471,7 +2471,15 @@ async function selectSymbol(ticker, source = null) {
   } catch (err) {
     if (pick !== state.selectToken) return;  // another symbol was picked meanwhile: this one's answer is not wanted
     if (!noneStored(err)) throw err;
-    return openWhenStored(ticker, source, pick, err);
+    const t = String(ticker).toUpperCase();
+    if (!state.symbols.some((s) => s.ticker === t)) await loadSymbols();  // watched a moment ago (the switcher)
+    if (pick !== state.selectToken) return;
+    if (!state.symbols.some((s) => s.ticker === t)) throw err;  // on no watchlist: nothing will come
+    // Its wait goes on by itself, not awaited (0.2.28 review): whoever picked it goes on at once, as when a pick failed,
+    // so a layout being applied (applyLayout, the page's start) ends now, not holding applyingLayout (and with it the
+    // layout's autosave) for as long as the wait; its end, an error included, goes to the status bar.
+    openWhenStored(t, source, pick).catch((e) => { if (pick === state.selectToken) showError(e); });
+    return;
   }
   if (pick !== state.selectToken) return;  // another symbol was picked while this one was asked for
   resetLod();
@@ -2513,28 +2521,33 @@ async function selectSymbol(ticker, source = null) {
 // symbol before it, with that error in the status bar, and nothing asked the fetcher for it, since the open symbol's
 // feeds are asked (activity.js, /api/priority) only once it opened (liminal:symbol). Now its feeds are asked for it
 // (liminal:symbol-wanted: activity.js asks and shows where it stands) and the chart opens it as soon as its first bars
-// are stored; picking another symbol meanwhile ends the wait. A symbol on no watchlist has nothing coming: its error
-// as before.
+// are stored; picking another symbol meanwhile ends the wait, and so does its feeds being done with it with none stored
+// (activity.js liminal:symbol-settled: its run ended, failed, or it is current), rather than looking for ten minutes
+// at what will not come. A symbol on no watchlist has nothing coming: its error as before (selectSymbol).
 const STORED_LOOK_MS = [1500, 3000, 5000, 10000];  // between looks: soon at first (B3 reads its files in seconds)
 const STORED_WAIT_MS = 10 * 60_000;  // then the pick ends with its error (the Fetcher view says what its feeds did)
 const noneStored = (err) => err?.status === 404 && /^no data stored for /.test(String(err.message));
-async function openWhenStored(ticker, source, pick, err) {
-  const t = String(ticker).toUpperCase();
-  if (!state.symbols.some((s) => s.ticker === t)) await loadSymbols();  // watched a moment ago (the switcher)
-  if (pick !== state.selectToken) return;
-  if (!state.symbols.some((s) => s.ticker === t)) throw err;  // on no watchlist: nothing will come
+async function openWhenStored(t, source, pick) {
   state.awaiting = t;
   const note = `${t}: nothing stored yet; its feeds are asked for it now, and it opens here once its bars are stored`;
   showError(note);
+  let settled = null, wake = null;  // its feeds done with it (activity.js), and the look that wakes for it
+  const onSettled = (e) => { if (e.detail?.ticker === t) { settled = e.detail; wake?.(); } };
+  window.addEventListener('liminal:symbol-settled', onSettled);
   window.dispatchEvent(new CustomEvent('liminal:symbol-wanted', { detail: t }));
   const began = Date.now();
   try {
     for (let i = 0; Date.now() - began < STORED_WAIT_MS; i += 1) {
-      await new Promise((r) => setTimeout(r, STORED_LOOK_MS[Math.min(i, STORED_LOOK_MS.length - 1)]));
+      if (!settled) await new Promise((r) => { wake = r; setTimeout(r, STORED_LOOK_MS[Math.min(i, STORED_LOOK_MS.length - 1)]); });
+      wake = null;
       if (pick !== state.selectToken) return;  // another symbol picked meanwhile
+      const done = settled;  // settled before this look: none stored now is none coming
       try {
         await api('/api/meta', { source, ticker: t, adjust: state.adjust, auto: 1 });
       } catch (e) {
+        if (done && noneStored(e)) {
+          throw new Error(`no data stored for ${t}: its feeds are done with it and stored none${done.message ? ` (${done.message})` : ''}`);
+        }
         if (noneStored(e) || !e.status) continue;  // not yet, or no answer this time: looked at again
         throw e;
       }
@@ -2544,6 +2557,7 @@ async function openWhenStored(ticker, source, pick, err) {
     }
     throw new Error(`no data stored for ${t} yet: its feeds have not stored any (the Fetcher view says what they did)`);
   } finally {
+    window.removeEventListener('liminal:symbol-settled', onSettled);
     if (state.awaiting === t) state.awaiting = null;
     if (pick !== state.selectToken && $('error').textContent === note) showError(null);
   }

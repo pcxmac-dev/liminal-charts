@@ -1677,6 +1677,17 @@ fetch request for PETR4.SA in the database, its B3 row never synced). Logs: Desk
   itself in headless Edge on stand-ins (file://, no port; `b3open_edge_check.py`, logs edge-*.log): watched, it asks
   and opens once stored; not watched, its error; another pick ends the wait and clears the note; a 500 is no wait;
   never stored, its error after the wait. On 0.2.26's app.js the same run ends every pick with "no data stored".
+- **Review fixes**: the wait is not awaited by whoever picked (`selectSymbol` starts `openWhenStored` and returns; its
+  end, an error included, goes to the status bar): `applyLayout` awaits `selectSymbol` inside `applyingLayout`, so a
+  layout whose saved symbol was watched with nothing stored (the page's start, or a layout opened) held
+  `applyingLayout`, and with it `markDirty` and the layout's autosave, for up to ten minutes. And the wait ends once
+  its feeds are done with it with none stored (activity.js `liminal:symbol-settled`, sent for the awaited symbol when
+  its priority answer or its run's end says done, failed or current; app.js looks once more and ends with "no data
+  stored for PETR4.SA: its feeds are done with it and stored none (...)"), not after ten minutes, e.g. a B3 listing
+  whose year's file is not imported. The version is 0.2.28: release/0.2.0 had its own 0.2.27 (the massive scan's
+  session recheck) meanwhile. Edge (`b3open_edge_check2.py`, edge-review-*.log): the pick returns at once (0 ms held
+  where a layout is applied; 10 minutes before); settled with none stored ends the wait at once; settled with its
+  bars stored opens it.
 
 ## State (2026-10-24)
 
