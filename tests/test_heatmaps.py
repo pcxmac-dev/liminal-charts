@@ -87,7 +87,8 @@ def test_the_map_divides_into_any_levels_and_carries_each_groups_move():
 def test_the_symbol_picker_maps_every_exchange_by_sector_the_watchlists_and_the_futures():
     app = _js("app.js")
     bar = _function(app, "mapBar")
-    assert "chip('all', 'All exchanges', items.length, 'Every exchange, each divided into its sectors')" in bar
+    assert "chip('all', 'All exchanges', drawn, allTitle)" in bar
+    assert ": 'Every exchange, each divided into its sectors';" in bar
     assert "data-map-size=" in bar and 'id="mapList"' in bar and "data-map-priced" in bar
     levels = _function(app, "mapLevels")
     assert "const levels = chosen === 'all' && held.size > 1 ? [(s) => s.exchange || '', ...inner] : inner;" in levels
@@ -183,13 +184,22 @@ def test_the_listings_tab_covers_every_exchange_and_lists_those_without_sizes():
     assert "exchanges.map(([mic, n]) => exchangeChip(mic, n))" in bar
     maps = _function(app, "renderMapList")
     assert "exchange: s.exchange, exchangeName: s.exchangeName, watched: dir ? s.watched : true" in maps
-    assert "const apartItems = dir ? source.filter((s) => !sizedOn.has(s.exchange || '')).map(toItem) : [];" in maps
+    # apart (a list) only where neither size could draw anything, whichever size is chosen now: NYSE Arca, with
+    # dollar volume and no market cap, stays the map's under Market cap as before (no list chip, counted as
+    # "Dollar volume shows them"), not a list claiming it has no dollar volume
+    assert "const sizable = (s) => (s.marketCap > 0 && s.sector) || (s.dollarVolume ?? s.market?.dollarVolume) > 0;" in maps
+    assert "const sizableOn = new Set(source.filter(sizable).map((s) => s.exchange || ''));" in maps
+    assert "const apartItems = dir ? source.filter((s) => !sizableOn.has(s.exchange || '')).map(toItem) : [];" in maps
+    assert "sizedOn" not in maps
     assert "mapBar(candidates.concat(apartItems), { key: 'mapExchange', sizes: true, lists: !dir, listed: apart })" in maps
     assert maps.index("if (apart.has(state.mapExchange)) {") < maps.index("window.MarketMap.render(map")  # a list, no map
     assert "shown.map(hitHtml)" in maps and '<span id="mapPick" class="map-pick"' in maps
     assert "try Listings for every listing on every exchange" in maps
     tiles = _function(app, "renderDirectoryList")
     assert "mapBar(every, { key: 'mapExchange', plain: true })" in tiles
+    # All counts what the map draws (the lists have their own chips), its title true in either view
+    assert "const drawn = items.filter((s) => !listed?.has(s.exchange || '')).length;" in bar
+    assert "const allTitle = plain ? 'Every exchange' : listed?.size ? 'Every exchange on the map, each divided into its sectors (the ones without sizes: their own chips, as lists)'" in bar
     assert "[r.ticker, r.name, r.exchange, r.exchangeName, r.type]" in tiles
     load = _function(app, "loadDirectory")
     assert "tab.title = `Every listing in the directory: ${names.join(', ')}`" in load

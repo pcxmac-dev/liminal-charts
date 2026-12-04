@@ -1599,8 +1599,13 @@ Desktop/planning/logs/2026-12-03/switcher-abroad.
   list: no market cap or dollar volume here yet", and picked, its listings A to Z (300, a search for more) are the
   same match buttons as a search's (`hitHtml`): one collected opens, one not collected is picked with + Watch
   (`/api/watch`: PETR4.SA goes on B3 alone, `ChartApp.watch`), Enter takes the first. The US map is drawn as before
-  from the sized listings (`candidates`, `mapLevels`), its foot naming the exchanges listed apart. A US exchange
-  with nothing sized in the size chosen is listed the same way rather than left without a chip.
+  from the sized listings (`candidates`, `mapLevels`), its foot naming the exchanges listed apart. "Nothing sized"
+  means nothing either size could draw (`sizable`: a market cap with a sector, or dollar volume), whichever size is
+  chosen: NYSE Arca (live: 2,744 listings, no market cap, 2,739 with dollar volume) stays the map's as before, no
+  chip under Market cap and counted in the foot's "(Dollar volume shows them)", drawn by sector under Dollar volume;
+  the review found the first cut (apart by the size chosen now) listing it under Market cap with a chip saying it
+  had no dollar volume. The All chip counts what the map draws (the lists have their own chips) and says so; in
+  the Tiles view it is "Every exchange", every listing.
 - No new script (D5): app.js and index.html only; no new style (the map bar's chips, the match buttons, the pick
   line). The server is unchanged: the directory API already carried every exchange.
 - **Tests**: tests/test_directory.py (the directory API holds BVMF and XTAI rows with `exchangeName` "B3" and
@@ -1611,7 +1616,9 @@ Desktop/planning/logs/2026-12-03/switcher-abroad.
   Stock Exchange 1,395), typing "PETR4" lists PETR4.SA first, Enter picks it with + Watch, + Watch posts
   /api/watch?ticker=PETR4.SA, Enter then opens it; B3's chip lists its listings A to Z with no map; 2330 on
   Taiwan's lists 2330.TW; the Tiles view and the Futures and Watchlist tabs as said: 38 of 38. On 0.2.25's page
-  the same run fails 8 (the tab, the chips, the foot; B3's chip absent).
+  the same run fails 8 (the tab, the chips, the foot; B3's chip absent). After the review fixes the stand-in gives NYSE Arca dollar
+  volume and no market cap, as live, and checks it under both sizes and the All chip's count and title: 47 of 47;
+  on the first cut's page it fails 7 (stand-in-3.log, stand-in-fix-undone.log).
 
 ## State (2026-10-24)
 

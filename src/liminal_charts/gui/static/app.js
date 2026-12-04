@@ -2772,12 +2772,16 @@ function mapBar(items, { key, sizes = false, lists = false, priced = null, liste
       : `${name} alone, by sector`);
   };
   const chosen = counts.has(state[key]) ? state[key] : 'all';
+  // All: what the map draws (the exchanges shown as lists have chips of their own); in Tiles, every listing
+  const drawn = items.filter((s) => !listed?.has(s.exchange || '')).length;
+  const allTitle = plain ? 'Every exchange' : listed?.size ? 'Every exchange on the map, each divided into its sectors (the ones without sizes: their own chips, as lists)'
+    : 'Every exchange, each divided into its sectors';
   const chip = (value, text, n, title = '') => `<button type="button" class="map-chip${chosen === value ? ' active' : ''}"
       data-map-exchange="${e(value)}" data-key="${key}"${title ? ` title="${e(title)}"` : ''}>${e(text)} <span class="p-muted">${n.toLocaleString()}</span></button>`;
   const exchanges = [...counts].sort((a, b) => b[1] - a[1]);
   const names = lists ? window.Watchlist?.lists?.() || [] : [];
   return `<div class="map-bar" role="toolbar" aria-label="Map choices">
-    <span class="map-group">${chip('all', 'All exchanges', items.length, 'Every exchange, each divided into its sectors')}${exchanges.length > 1
+    <span class="map-group">${chip('all', 'All exchanges', drawn, allTitle)}${exchanges.length > 1
       ? exchanges.map(([mic, n]) => exchangeChip(mic, n)).join('') : ''}</span>
     ${sizes ? `<span class="map-group"><span class="p-muted small">Size</span>${[['cap', 'Market cap', 'Companies with reference data, by market cap'],
       ['volume', 'Dollar volume', 'Every stock that traded, by its average daily dollar volume']].map(([k, t, title]) =>
@@ -2848,10 +2852,12 @@ function renderMapList(query) {
   // beside the map: indices, currencies and crypto (futures have the Futures tab's map; a list's own, here)
   const everyOther = dir ? [] : state.symbols.filter((s) => s.asset !== 'stock' && (s.asset !== 'future' || inList))
     .filter(listed).map(toItem);
-  // the Listings tab's exchanges with nothing sized here (abroad: B3, TWSE, no market cap or dollar volume
-  // yet): a chip each beside the map's, a list when picked; the US map is drawn as before
-  const sizedOn = new Set(candidates.map((s) => s.exchange || ''));
-  const apartItems = dir ? source.filter((s) => !sizedOn.has(s.exchange || '')).map(toItem) : [];
+  // the Listings tab's exchanges with nothing that either size could draw (abroad: B3, TWSE, no market cap
+  // and no dollar volume yet): a chip each beside the map's, a list when picked; the US map is drawn as
+  // before (an exchange with dollar volume alone, NYSE Arca's funds, is still the map's: Dollar volume draws it)
+  const sizable = (s) => (s.marketCap > 0 && s.sector) || (s.dollarVolume ?? s.market?.dollarVolume) > 0;
+  const sizableOn = new Set(source.filter(sizable).map((s) => s.exchange || ''));
+  const apartItems = dir ? source.filter((s) => !sizableOn.has(s.exchange || '')).map(toItem) : [];
   const apart = new Set(apartItems.map((s) => s.exchange || ''));
   const unclassified = source.length - candidates.length - apartItems.length;
   // A search: the matches as tiles of their own (those off the map too: no reference data yet), and
