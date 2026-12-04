@@ -25,7 +25,8 @@ from liminal_libs.symbols import resolve
 from liminal_libs.sources import DataSource, build_source, feed_profiles, is_archive, providers, supports
 from liminal_libs.storage import COMPOSITE, Store, feeds_backup_dir
 from liminal_libs.host import attach_fetcher, wait_for_fetcher, wait_for_requests  # noqa: F401 (the fetcher's clients' side)
-from liminal_libs.logs import LOG_KEEP, LOG_MAX_BYTES, Logger, install as install_logs, timed  # noqa: F401
+from liminal_libs.logs import LOG_KEEP, LOG_MAX_BYTES, Logger  # noqa: F401
+from .stamped import install_logs, timed  # (stand-ins with a liminal-libs before 1.115.0)
 from liminal_libs.proc import hold_until_interrupted
 from liminal_libs.sources import feed_closed as _feed_closed
 from liminal_libs.stores import HISTORY_BUDGET_S, HISTORY_LOCK, history_due  # noqa: F401
@@ -156,7 +157,7 @@ def api_run(args, settings: Settings, command: str, lock: bool = True) -> Iterat
     Without `lock` (a capability scan: a few requests) it runs beside a sync: the rate windows and
     the daily caps are the machine's, held for every process alike."""
     settings = settings.for_source(args.source)  # each feed has its own plan, rate and caps
-    log = _log(settings.db_path, command)
+    log = _log(settings.db_path, (command.split() or ["run"])[0])  # `download AAPL MSFT`: download
     if settings.offline:
         with Store(settings.db_path) as store:
             print(f"offline (LIMINAL_OFFLINE): nothing sent to {args.source}")
@@ -451,6 +452,7 @@ def cmd_sync(args, settings: Settings) -> int:
     that is fetching takes them next in its own run. Then, outside the run locks, the composites
     and derived frames from what arrived (after_sync): they fetch nothing; once an hour for the
     hourly sync, not after each feed's run (--fetch-only, as dispatch starts them)."""
+    install_logs("sync", _log(settings.db_path, "sync"))  # its records, warnings and a traceback, stamped there
     stop = getattr(args, "_stop", None)
     if stop is None:  # 0.2.5: its TERM (SIGTERM, or its stop event on Windows), passed down to every step
         stop = args._stop = listen_for_stop()
@@ -1039,13 +1041,14 @@ def cmd_live(args, settings: Settings) -> int:
     return 0
 
 
-def make_recorder(settings: Settings, locks: list, stop=None):
+def make_recorder(settings: Settings, locks: list, stop=None, log=None):
     """The recorder of this database's live trades (live.Recorder.for_settings: the coins and the stock
     keys the settings allow, a plugin's night poller, the database's log), holding `locks`
-    (live.take_locks), stopping on `stop` (a host's, or its own)."""
+    (live.take_locks), stopping on `stop` (a host's, or its own), its lines in `log` (the host's: they name
+    host-live), else in the database's log under this process's source."""
     from liminal_libs import live
 
-    return live.Recorder.for_settings(settings, locks, stop=stop)
+    return live.Recorder.for_settings(settings, locks, stop=stop, log=log or _log(settings.db_path, "live"))
 
 
 def cmd_host(args, settings: Settings) -> int:
@@ -1087,7 +1090,7 @@ def _cmd_host(args, settings: Settings) -> int:
             log("host live: a recorder is already running (one per database, one per machine); not run")
             return 0
         h = host.Host(live.HOST, settings.db_path, log=log)
-        recorder = make_recorder(settings, locks, stop=h.stop)
+        recorder = make_recorder(settings, locks, stop=h.stop, log=log)
         h.serve(lambda stop: recorder.run(), secure=lambda: live.release_locks(locks))  # run flushes on stop
         return 0
     from liminal_libs import mongo
@@ -1168,7 +1171,7 @@ def cmd_derive(args, settings: Settings) -> int:
     """Build every feed's candles for the time frames it does not send (5 min, 1 h, 1 day from its
     1-minute bars), marked derived; what changed since the last build, or everything the first time."""
     log = _log(settings.db_path, "derive")
-    with Store(settings.db_path) as store, timed(log, "derive: the command"):
+    with Store(settings.db_path) as store:  # timed by derive.run ("derive: N ms")
         n = _derive(store, set(args.tickers) if args.tickers else None, log)
     print(f"{n:,} derived bars stored")
     return 0

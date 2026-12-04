@@ -125,3 +125,133 @@ def test_each_command_names_its_source_and_a_host_its_own(tmp_path, monkeypatch)
     assert cli.cmd_host(SimpleNamespace(name="feed-massive"), None) == 0 and seen == ["host-feed-massive"]
     assert cli.cmd_host(SimpleNamespace(name="fetcher"), None) == 0 and seen[-1] == "fetcher"
     assert cli._log(tmp_path / "x.db", "derive").source == "derive"  # let go after the host
+
+
+
+# -- the log-timestamps review's fixes (2026-12-04) ----------------------------------------------------------------------
+class _Installed(Exception):
+    pass
+
+
+def _stop_at_install(monkeypatch):
+    """install_logs recorded, then the command stopped right there (the rest of it is not this test's)."""
+    said = []
+
+    def install(source, log=None):
+        said.append((source, getattr(log, "source", None)))
+        raise _Installed
+
+    monkeypatch.setattr(cli, "install_logs", install)
+    return said
+
+
+def test_every_process_that_writes_the_log_stamps_its_own_records(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    settings = SimpleNamespace(db_path=tmp_path / "liminal.db")
+    said = _stop_at_install(monkeypatch)
+    for run, args in ((cli.cmd_sync, SimpleNamespace(extras_only=True)),
+                      (cli.cmd_host, SimpleNamespace(name="live")),
+                      (cli.cmd_gui, SimpleNamespace(alone=True))):
+        with pytest.raises(_Installed):
+            run(args, settings)
+    assert said == [("sync", "sync"), ("host-live", "host-live"), ("charts", "charts")]
+
+
+def test_a_runs_source_is_its_commands_first_word(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    settings = SimpleNamespace(db_path=tmp_path / "liminal.db", offline=True)
+    settings.for_source = lambda name: settings
+    monkeypatch.setattr(cli, "Store", lambda path: nullcontext("store"))
+    with cli.api_run(SimpleNamespace(source="massive"), settings, "download AAPL MSFT NVDA") as (_, _, log):
+        assert log.source == "download"
+
+
+def test_the_recorders_lines_name_the_host(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from liminal_libs import live
+
+    got = {}
+    monkeypatch.setattr(live.Recorder, "for_settings",
+                        classmethod(lambda cls, settings, locks, stop=None, log=None: got.setdefault("log", log)))
+    host_log = cli._log(tmp_path / "liminal.db", "host-live")
+    assert cli.make_recorder(SimpleNamespace(db_path=tmp_path / "liminal.db"), [], log=host_log) is host_log
+    got.clear()
+    cli.make_recorder(SimpleNamespace(db_path=tmp_path / "liminal.db"), [])
+    assert got["log"].source == "live"  # never the file's bare name (`liminal`)
+
+
+def test_the_chart_app_alone_logs_its_frames_lines(tmp_path, monkeypatch):
+    import pytest
+
+    from liminal_charts.gui import server
+
+    class _Built(Exception):
+        pass
+
+    def made(store, priority, settings, reload_settings=None, frame=None):
+        raise _Built(frame)
+
+    monkeypatch.setattr(server, "Store", lambda *a, **k: None)
+    monkeypatch.setattr(server, "ChartApp", made)
+    with pytest.raises(_Built) as e:
+        server.serve(tmp_path / "liminal.db", port=0, open_browser=False)
+    frame = e.value.args[0]
+    assert frame.log.source == "charts" and frame.log.path == tmp_path / "logs" / "liminal.log"
+
+
+def test_an_import_from_the_page_is_logged_in_the_apps_log(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from liminal_charts.gui import manual as page
+
+    class _Asked(Exception):
+        pass
+
+    def imported(*a, log=None, **k):
+        raise _Asked(log)
+
+    app_log = lambda msg: None  # noqa: E731
+    app = SimpleNamespace(frame=SimpleNamespace(log=app_log), settings=None, store=None, _lock=None)
+    monkeypatch.setattr(page, "_plugin", lambda name: SimpleNamespace(name="b3"))
+    monkeypatch.setattr(page.manual, "import_path", imported)
+    monkeypatch.setattr(page.manual, "import_found", imported)
+    monkeypatch.setattr(page.downloads, "folders", lambda login: [])
+    for body in ({"plugin": "b3", "path": "C:/x.zip"},
+                 {"plugin": "b3", "folder": "d", "name": "x.zip", "size": 1, "mtime": 1}):
+        with pytest.raises(_Asked) as e:
+            page.import_(app, body)
+        assert e.value.args[0] is app_log  # never print: stdout goes nowhere under the service
+
+
+def test_the_app_starts_with_a_library_before_its_log_helpers(monkeypatch):
+    import builtins
+    import importlib
+    import sys
+
+    from liminal_charts import stamped
+
+    real = builtins.__import__
+
+    def older(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "liminal_libs.logs" and fromlist and "timed" in fromlist:
+            raise ImportError("cannot import name 'timed'")
+        return real(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", older)
+    try:
+        fallback = importlib.reload(stamped)
+        with fallback.timed(print, "x") as t:
+            pass
+        assert fallback.install_logs("charts") is None and t is None
+    finally:
+        monkeypatch.setattr(builtins, "__import__", real)
+        importlib.reload(stamped)
+    assert "liminal_charts.stamped" in sys.modules and stamped.timed.__module__ == "liminal_libs.logs"

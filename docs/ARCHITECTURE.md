@@ -1703,6 +1703,15 @@ derive command, the start's phases (the stores opened, plugins attached, the fro
 the sync, derive, composites, datasets, imports and each plugin's pass. The hosts and `gui` install the library's
 `logging` and traceback handlers (`logs.install`), so a record or an uncaught traceback lands stamped.
 
+The review's fixes (same day): an API run's source is its command's first word (`download`, not `download AAPL
+MSFT`); the sync process installs the handlers too (the fetcher's extras pass each hour, a feed's `--only` run), and
+the hosts, the sync and `gui` are each checked by a test that they ask for them; the live recorder's lines name
+`host-live` (the host's log through `make_recorder`); `gui --alone` builds its frame with the app's log, so its lines
+reach liminal.log stamped; the page's imports log to the integrator's Logger (they went to stdout, which the service
+sends nowhere); `derive` is timed once (by the library); the front's line says what it times (`front: its objects
+built`). `stamped.py` holds the library's helpers with stand-ins, so the app still starts beside a liminal-libs
+older than 1.115.0.
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

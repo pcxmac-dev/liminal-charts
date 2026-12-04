@@ -67,13 +67,19 @@ def find(app, body: dict, login=None) -> dict:
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 
+def _log(app):
+    """The log an import's lines go to: the app's own (the integrator's Logger: liminal.log, stamped), never stdout,
+    which the service or the keeper sends nowhere."""
+    return getattr(getattr(app, "frame", None), "log", None) or print
+
+
 def import_(app, body: dict, login=None) -> dict:
     p = _plugin(body.get("plugin"))
     if body.get("path") is not None:
         if not isinstance(body["path"], str):
             raise ValueError("path must be text")
         with _one_import():
-            imp = manual.import_path(p, app.settings, app.store, body["path"], lock=app._lock)
+            imp = manual.import_path(p, app.settings, app.store, body["path"], lock=app._lock, log=_log(app))
     else:
         for key in ("folder", "name"):
             if not isinstance(body.get(key), str) or not body[key]:
@@ -85,7 +91,7 @@ def import_(app, body: dict, login=None) -> dict:
         where = downloads.folders(login)
         with _one_import():
             imp = manual.import_found(p, app.settings, app.store, where, folder=body["folder"], name=body["name"],
-                                      size=size, mtime_ns=mtime, lock=app._lock)
+                                      size=size, mtime_ns=mtime, lock=app._lock, log=_log(app))
     covers = imp.first.isoformat() if imp.first == imp.last else f"{imp.first.isoformat()} to {imp.last.isoformat()}"
     asked = False
     if imp.same:

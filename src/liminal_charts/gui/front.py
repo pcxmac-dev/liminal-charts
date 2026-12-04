@@ -528,10 +528,10 @@ def serve_front(db_path: Path, port: int = 8765, open_browser: bool = True, log=
     (PortTaken), never traded for another (the user, 2026-11-14: "never provide ports for anything else").
     Until Ctrl+C or `stop` is set, or (0.2.5) SIGTERM or its stop event (Windows); then it ends in good order: the
     server shut down, the charts app it holds stopped (its login, what it started)."""
-    from liminal_libs.logs import console, timed
+    from ..stamped import console, timed
 
     log = log or log_to(db_path, source="charts")
-    with timed(log, "front: started"):  # its start (liminal-libs 1.115.0)
+    with timed(log, "front: its objects built"):  # the front and the login it holds made (liminal-libs 1.115.0)
         front = Front(db_path, log)
     stop = stop or threading.Event()
     if port and web.listening(port):  # a bind alone cannot tell on Windows (web.listening)

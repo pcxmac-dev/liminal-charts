@@ -165,7 +165,7 @@ def test_run_newest_first_within_the_feed_cap(disk):
     done = history.run({"alpaca": c}, disk.history_dir, lines.append, months_per_feed=1, now_ms=LATER)
     assert [g.month for _, g in done] == ["2026-02"]
     assert lines == ["history: alpaca 2026-02 copied to DuckDB: 31 bars, 0 built, "
-                     f"{done[0][1].bytes / 1e6:,.1f} MB in {done[0][1].seconds:,.0f} s"]
+                     f"{done[0][1].bytes / 1e6:,.1f} MB in {done[0][1].seconds * 1000:,.1f} ms"]
     assert [g.month for _, g in history.run({"alpaca": c}, disk.history_dir, lines.append, now_ms=LATER)] == ["2026-01"]
 
 

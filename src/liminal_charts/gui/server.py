@@ -2627,6 +2627,11 @@ def make_handler(app: ChartApp, port_ref: list[int]):
 _SOURCE = ["charts"]  # this process's source in the log: `integrator` once serve_integrator runs here
 
 
+def _frame(log):
+    """The charts app of the frame (gui --alone), its lines (plugins attached, the login) in the app's log."""
+    return ChartsApp(log=log)
+
+
 def _log_to(db_path):
     """The app's log (logs/liminal.log beside the database), as the fetcher writes it, its lines naming this
     process's source (liminal-libs 1.115.0)."""
@@ -2637,7 +2642,7 @@ def _log_to(db_path):
 
 def _console():
     """A line for the person at the console, stamped as the log's are (not written to the log)."""
-    from liminal_libs.logs import console
+    from ..stamped import console
 
     return console(_SOURCE[0])
 
@@ -2685,13 +2690,13 @@ def serve(db_path: Path, port: int = 8765, open_browser: bool = True, priority: 
     fetcher in it (nothing is collected: a read-only copy, a test). The app proper is the front
     (gui/front.py), with the API in the integrator's process (serve_integrator). With `rescan` every provider
     plugin set up here scans its capabilities and plan again shortly after the first page."""
-    from liminal_libs.logs import timed
+    from ..stamped import timed
 
     _SOURCE[0] = "charts"
     log = _log_to(db_path)
     with timed(log, "charts: the stores opened"):  # its start's phases (liminal-libs 1.115.0)
         store = Store(db_path, check_same_thread=False)
-        app = ChartApp(store, priority, settings, reload_settings=reload_settings)
+        app = ChartApp(store, priority, settings, reload_settings=reload_settings, frame=_frame(log))
     with timed(log, "charts: plugins attached"):
         app.frame.attach_plugins()  # alone, the charts app holds every plugin loaded (the super app)
     _prepare(app, rescan)
@@ -2723,7 +2728,7 @@ def serve_integrator(settings: Settings, port: int, *, link, open_browser: bool 
     wake and a pass go over the pipe). `frame` is the integrator as an app of the frame
     (liminal_integrator.app.IntegratorApp): this process's hold on the stock-data plugins, attached here
     with the integrator's login, and what /api/interface describes. Returns the URL served."""
-    from liminal_libs.logs import timed
+    from ..stamped import timed
 
     _SOURCE[0] = "integrator"  # this process is the integrator's
     log = log or _log_to(settings.db_path)

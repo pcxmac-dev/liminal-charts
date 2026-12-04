@@ -56,8 +56,8 @@ def test_the_host_command_runs_the_recorder_until_its_clients_are_gone_and_frees
             events.append("run ended: flushed")
     made: dict = {}
 
-    def make_recorder(s, locks, stop=None):
-        made["locks"], made["stop"] = locks, stop
+    def make_recorder(s, locks, stop=None, log=None):
+        made["locks"], made["stop"], made["log"] = locks, stop, log  # the host's log (its lines name it)
         return FakeRecorder(stop)
     monkeypatch.setattr(cli, "make_recorder", make_recorder)
     monkeypatch.setattr(live, "take_locks", lambda db: ["lock-a", "lock-b"])
