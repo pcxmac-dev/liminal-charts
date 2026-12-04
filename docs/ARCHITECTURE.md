@@ -1799,6 +1799,26 @@ changed): tests/test_review_fixes.py, the rotation test now "no log moved or rem
 across the old file and the records", the sources through `.short` and `.source`, and the frame's line shown by the
 panel's tail.
 
+### The status window, wider for `at` (0.2.33, 2026-12-04; T37b review m5)
+
+With liminal-libs 1.116.3 (T37b) every raw line of a process file carries `at` beside `t` (its time in ISO 8601, local,
+with microseconds and the offset), so a real record grew from about 207 to 247 bytes. Each plugin's status lines
+(`STATUS_TAIL_BYTES`, the window `activity.log_tail` reads its 1,500 lines through, as queue.py asks) went from 256 KiB
+to 384 KiB: 256 KiB then held about 1,060 of them, and 384 KiB holds 1,500 lines of up to 262 bytes. The activity
+panel's own window (`LOG_TAIL_BYTES`, 64 KiB) is unchanged and holds fewer lines than before (about 265). The readers
+are the library's: 1.116.3's `logs.tail` and `logbook.recent` take lines with `at` and without (files written by
+1.116.2), and no longer show a `sources` line as an empty record, so a panel shows records alone. No libs floor
+change: the window is wider beside any libs. tests/test_activity.py: the window holds 1,500 lines of 256 bytes (1,023
+with it undone).
+
+### Docs alone (0.2.34, 2026-12-04; T37c)
+
+The note above, which 0.2.33 did not write. Nothing of charts' own code changed. liminal-libs 1.116.4 (T37c) changes
+the container plugins' base alone: a container's log streamed into its kept file a line at a time, an accept to remove
+one without its log bound to that container's id, a failed update's container set aside under a name of its own, and
+room for each log's size asked before a work's first change. Charts runs on 1.116.3 and 1.116.4 alike (its focused
+tests, test_activity, test_review_fixes and test_manual_downloads, pass on both).
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning
