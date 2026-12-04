@@ -1528,6 +1528,7 @@ def _scan(name: str, source, store: Store, log, due_days: float | None = None, s
     except Exception as e:  # noqa: BLE001 - a scan must not stop the feed's run
         log(f"{name}: capability scan failed ({type(e).__name__}: {e})")
         return
+    found, carried = _carried_over(p, found, last)
     sourcing.Scans.keep(store, name, found, now)
     for what, ok, detail in found.results:
         log(f"{name}: {'yes' if ok else 'no '} {what}" + (f": {detail}" if detail else ""))
@@ -1541,8 +1542,28 @@ def _scan(name: str, source, store: Store, log, due_days: float | None = None, s
             log(f"{name}: its limiter keeps {describe(n, s)} from now on, this run included (its server's limit)")
     for var, value in found.plan.items():
         alike = found.alike.get(var)
-        log(f"{name}: plan found: {var}={value}" + (f" (or {', '.join(alike)}: the same answers)" if alike else "")
-            + f" (used wherever you have not set {var})")
+        log(f"{name}: plan {'kept from the last scan' if var in carried else 'found'}: {var}={value}"
+            + (f" (or {', '.join(alike)}: the same answers)" if alike else "") + f" (used wherever you have not set {var})")
+
+
+def _carried_over(p, found, last: dict | None):
+    """The scan with the last finding kept for each plan variable its plugin lets stand (its `scan_keeps`:
+    Massive's asset classes, 0.4.0) that this scan left out, i.e. could not decide (a probe failed, or its
+    answers named no plan), with a row saying so; and those variables. Without it such a class would fall
+    back to its default (free) until the next scan, since only the last scan's plan is applied (Scans.plans)."""
+    from dataclasses import replace
+
+    before = (last or {}).get("plan") or {}
+    keeps = [v for v in (getattr(p, "scan_keeps", None) or ()) if v in getattr(p, "plan_vars", ())]
+    carried = {v: str(before[v]) for v in keeps if v not in found.plan and before.get(v)}
+    if not carried:
+        return found, {}
+    was = (last or {}).get("alike") or {}
+    when = str((last or {}).get("at") or "")[:10] or "an earlier scan"
+    rows = tuple(found.results) + tuple((f"{v}: last finding kept", True, f"{value} (the scan of {when}); this scan did not decide it")
+                                        for v, value in carried.items())
+    alike = {**found.alike, **{v: tuple(str(x) for x in was[v]) for v in carried if was.get(v)}}
+    return replace(found, results=rows, plan={**found.plan, **carried}, alike=alike), carried
 
 
 def _scan_table(result: collector.ScanResult) -> None:

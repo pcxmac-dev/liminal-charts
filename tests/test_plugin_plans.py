@@ -14,7 +14,7 @@ from liminal_charts import cli
 from liminal_libs import collector, sourcing
 from liminal_libs.config import Settings, asset_tier, load_settings, with_detected
 from plugin_integrator_massive import TIERS
-from liminal_libs.errors import NotEntitled
+from liminal_libs.errors import NotEntitled, SourceError
 from liminal_libs.sources import build_source, feed_profiles, providers
 from plugin_integrator_alpaca.client import AlpacaSource
 from liminal_libs.sources.registry import Scanned
@@ -134,6 +134,64 @@ def test_massive_finds_every_classes_plan_and_the_app_applies_each_where_you_set
     limiters = build_source("massive", s, request_budget=1).client.class_limiters
     assert limiters["future"].max_calls is None and limiters["index"].max_calls is None  # found paid: no 5 a minute
     assert asset_tier(s.for_source("massive").tier, "crypto").name == "starter"  # yours wins over the scan's free
+
+
+
+def test_a_class_the_scan_cannot_decide_keeps_the_last_finding(store):
+    """plugin-integrator-massive 0.4.0's review: a class whose probe failed (or whose answers named no plan) is left
+    out of the scan's plan, and only the last scan's plan is applied (Scans.plans), so a paid class fell back to free
+    for a week though its row said the plan stayed. Its plugin names such variables (`scan_keeps`); _scan keeps the
+    last finding for each one this scan left out, says so, and a later finding replaces it. Fails without it."""
+    massive_p = providers()["massive"]
+    reach = {"day_3y": True, "day_6y": True, "day_11y": True, "day_21y": True, "second": True, "trades": True,
+             "quotes": True}
+
+    def source(futures):
+        return type("Source", (), {"plan_reach": lambda self, ticker: reach,
+                                   "index_reach": lambda self: {"index_snapshot": "REAL-TIME"},
+                                   "fx_reach": lambda self: {"fx_day_3y": True},
+                                   "crypto_reach": lambda self: {"crypto_trades": True},
+                                   "future_reach": futures})()
+
+    def failing(self):
+        raise SourceError(503, "unavailable")
+
+    paid = lambda self: {"future_snapshot": True, "future_trades": True, "future_day_6y": True}  # noqa: E731
+    lines = []
+    cli._scan("massive", source(paid), store, lines.append)
+    assert sourcing.Scans.plans({"massive": sourcing.Scans.last(store, "massive")})["MASSIVE_TIER_FUTURES"] == "advanced"
+    lines.clear()
+    cli._scan("massive", source(failing), store, lines.append)  # the next week's scan: the futures probe fails
+    kept = sourcing.Scans.last(store, "massive")
+    assert kept["plan"]["MASSIVE_TIER_FUTURES"] == "advanced"  # the last finding stands, not free
+    assert sourcing.Scans.plans({"massive": kept})["MASSIVE_TIER_FUTURES"] == "advanced"
+    rows = {r[0]: r for r in kept["results"]}
+    assert rows["futures plan: not decided"][1] is False and "last scan's finding stands" in rows["futures plan: not decided"][2]
+    assert rows["MASSIVE_TIER_FUTURES: last finding kept"][1] is True
+    assert "massive: plan kept from the last scan: MASSIVE_TIER_FUTURES=advanced (used wherever you have not set " \
+           "MASSIVE_TIER_FUTURES)" in lines
+    assert "massive: plan found: MASSIVE_TIER_INDICES=advanced (used wherever you have not set MASSIVE_TIER_INDICES)" in lines
+    s = load_settings(env=KEYS, env_file=None).with_detected(sourcing.Scans.plans({"massive": kept}))
+    assert build_source("massive", s, request_budget=1).client.class_limiters["future"].max_calls is None  # still paid
+    starter = lambda self: {"future_snapshot": True, "future_trades": False}  # noqa: E731
+    cli._scan("massive", source(starter), store, lines.append)  # decided again: the new finding, nothing carried
+    kept = sourcing.Scans.last(store, "massive")
+    assert kept["plan"]["MASSIVE_TIER_FUTURES"] == "starter"
+    assert not any(r[0].endswith("last finding kept") for r in kept["results"])
+
+
+def test_a_plugin_without_scan_keeps_carries_nothing_over(store):
+    """Only the variables a plugin names in `scan_keeps` are carried over: Alpaca's scan naming no plan leaves none."""
+    alpaca = providers()["alpaca"]
+    original = alpaca.scan
+    try:
+        object.__setattr__(alpaca, "scan", lambda src: Scanned((("x", True, ""),), {"ALPACA_PLAN": "algo_trader_plus"}))
+        cli._scan("alpaca", object(), store, lambda *_: None)
+        object.__setattr__(alpaca, "scan", lambda src: Scanned((("x", False, "refused (keys or plan)"),), {}))
+        cli._scan("alpaca", object(), store, lambda *_: None)
+    finally:
+        object.__setattr__(alpaca, "scan", original)
+    assert store.kv_json(sourcing.SCAN_KEY.format("alpaca"))["plan"] == {}
 
 
 def test_tiingos_plan_is_your_choice_and_sets_its_limits():

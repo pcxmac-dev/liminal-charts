@@ -424,6 +424,9 @@ A plugin that fails to load is left out and reported (`plugins`), never fatal.
   view's Rescan, the key script's menu (`set-key.ps1 <name> -Rescan`) and `capabilities [name]` (a
   plugin's name scans each of its feeds); a scan takes no run lock (a few requests, inside the
   machine-wide rate windows and daily caps), and a provider whose keys are not set is not scanned.
+  A plan variable a plugin names in `scan_keeps` that a scan leaves out (it could not decide it: a probe
+  failed, or its answers named no plan) keeps the last scan's finding (`cli._carried_over`, 0.2.25), with a
+  row and a log line saying so; any other left-out variable falls back to the user's or the default.
   While a rescan runs, the Plugins view shows "scanning" on each plugin it has still to ask (the
   user, 2026-10-29), from its kept scans' times against the rescan's start; one asked in this run
   is back to its state, and a public feed with no scan keeps its own.
@@ -1560,6 +1563,19 @@ run said "0 rows saved". Logs: Desktop/planning/logs/2026-12-03/b3-manual (e2e-*
   fails with the watched listing's hold undone in liminal-libs, on liminal-libs 1.114.0
   (no listing) and with the run's start fix undone. Checked on copies of the live indexes too (a tmp data folder,
   nothing sent): 1,167 listings on BVMF, PETR4.SA's 730 days from 2024-01-02 stored in one run.
+### A class the scan cannot decide keeps its last finding (0.2.25, 2026-12-03)
+
+plugin-integrator-massive 0.4.0 scans each of Massive's asset classes (indices, currencies, crypto, futures) beside
+stocks, and leaves a class out of its plan when its probe fails or its answers name no plan. Only a provider's last
+scan is applied (`Scans.plans`), so such a class fell back to free (5 requests a minute, 2 years) until the next
+scan, though its row said the plan stayed. `cli._scan` now keeps the last finding for each variable the plugin names
+in `scan_keeps` and this scan left out (`_carried_over`): the kept row adds "<variable>: last finding kept" (the
+scan it came from), its `alike` is kept too, and the log says "plan kept from the last scan". A later finding
+replaces it; a plugin without `scan_keeps` (Alpaca, Tiingo, J-Quants) carries nothing over.
+
+- **Tests** (tests/test_plugin_plans.py): a futures plan found advanced, then a scan whose futures probe fails,
+  keeps advanced (no 5-a-minute window for futures), then a scan finding starter replaces it; fails with the carry
+  undone. Alpaca's scan naming no plan after one that did keeps none.
 
 ## State (2026-10-24)
 
