@@ -85,11 +85,13 @@ def test_backups_keep_the_newest_and_never_touch_other_files(tmp_path):
 @pytest.fixture
 def own_log(tmp_path, monkeypatch):
     """liminal-libs 1.116.0 (D23, T37): the process's Terminal writes its records under `tmp_path/log`, started anew
-    for the test and ended after it."""
+    for the test and ended after it. Pinned (LIMINAL_LOG_PINNED=1): from liminal-libs 1.116.1 an unpinned test process
+    never writes the folder its environment names (Windows copies a saved one into every process)."""
     from liminal_libs import logbook
 
     logbook.terminal_end()
     monkeypatch.setenv("LIMINAL_LOG_DIR", str(tmp_path / "log"))
+    monkeypatch.setenv("LIMINAL_LOG_PINNED", "1")
     yield tmp_path / "log"
     logbook.terminal_end()
 
