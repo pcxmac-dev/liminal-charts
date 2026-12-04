@@ -6,8 +6,10 @@
    shown. Paper is simulated here: orders fill from the stored bars by the backtests' rules
    (trading/paper.py), matched each time this view asks. Interactive Brokers' paper account comes
    from its plug-in (D22 M1): picked by its tab, its ticket and ✕ go to it (POST /api/trading/orders
-   and /api/trading/cancel with its broker and account); live trading is off, so nothing here reaches
-   a real account. */
+   and /api/trading/cancel with its broker and account), and so do Change (/api/trading/modify),
+   "Cancel all Liminal orders" (/api/trading/cancel-all) and, after a mismatch halted it, "Resume after
+   you looked" (/api/trading/resume); its alerts, the limits in use and each order's fills show here.
+   Live trading is off, so nothing here reaches a real account. */
 (() => {
   const esc = window.LiminalIcons.esc;
   const POLL_MS = 5000;
@@ -37,6 +39,8 @@
     </form>
     <div id="trBrokers" class="tr-brokers" role="tablist" aria-label="Broker"></div>
     <div id="trStatus" class="small down" hidden></div>
+    <div id="trAlerts" class="small down" role="alert" hidden></div>
+    <div id="trLimits" class="p-muted small" hidden></div>
     <div class="p-muted small">Paper: simulated, filled from the stored bars. Live trading is off: nothing here reaches a real account.</div>
     <div id="trTiles" class="tr-tiles"></div>
     <div class="p-sub">Order <span class="p-muted" id="trKind">paper</span></div>
@@ -53,7 +57,7 @@
     <div class="p-muted small">Fills: market at the next bar's open; a limit or stop at its price, or the open when a bar opens beyond it; from 1-second bars where held, else minutes; US stocks in regular hours. Day orders expire at the close.</div>
     <div class="p-sub">Positions</div>
     <div class="table-wrap"><table class="act-table tr-table"><thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">Avg</th><th class="num">Last</th><th class="num">Unrealized</th></tr></thead><tbody id="trPositions"></tbody></table></div>
-    <div class="p-sub">Orders</div>
+    <div class="p-sub">Orders <button type="button" id="trCancelAll" hidden title="One cancel per working order Liminal placed on this account; other programs' orders stay">Cancel all Liminal orders</button></div>
     <div class="table-wrap tr-orders"><table class="act-table tr-table"><thead><tr><th>Placed</th><th>Order</th><th>Status</th><th></th></tr></thead><tbody id="trOrders"></tbody></table></div>`;
 
   // A part drawn again only when what it shows changed: a poll every few seconds that changes nothing leaves its rows
@@ -73,6 +77,22 @@
       class="${b.key === d.broker ? 'active' : ''}" ${b.status !== 'ready' && !b.attached ? 'disabled' : ''} title="${esc(b.status)}">${esc(b.label)}${b.status !== 'ready' && !b.attached ? ' · planned' : ''}</button>`).join(''));
     $('trStatus').hidden = !d.status;
     $('trStatus').textContent = d.status || '';
+    // a broker plug-in's alerts (a mismatch's halt, one name on two orders) and the halt's own way out
+    const alerts = d.broker !== 'paper' ? (d.alerts || []) : [];
+    put('trAlerts', alerts.map((t) => `<div>${esc(t)}</div>`).join('')
+      + (d.halted ? '<button type="button" id="trResume" title="Orders may be sent again: only after you looked at what IBKR holds">Resume after you looked</button>' : ''));
+    $('trAlerts').hidden = !alerts.length && !d.halted;
+    const lim = d.broker !== 'paper' ? d.limits : null;
+    $('trLimits').hidden = !lim;
+    if (lim) {
+      const today = d.today || {};
+      $('trLimits').textContent = `Limits in use: ${lim.maxQty} shares and USD ${money(lim.maxNotional)} an order, `
+        + `${lim.maxOrdersDay} orders and USD ${money(lim.maxNotionalDay)} a day, limit and stop prices within ${lim.collarPct}% `
+        + `· today ${today.orders ?? 0} orders, USD ${money(today.notional ?? 0)}`;
+    }
+    const brokerWorking = d.broker !== 'paper' ? d.orders.filter((o) => ['working', 'held'].includes(o.status)).length : 0;
+    $('trCancelAll').hidden = !brokerWorking;
+    $('trCancelAll').dataset.count = String(brokerWorking);
     $('trKind').textContent = d.broker === 'paper' ? 'paper' : `${(d.brokers.find((b) => b.key === d.broker) || {}).label || d.broker} paper`;
     const a = d.account;
     const tile = (label, value, c = '') => `<div class="tile"><div class="p-muted small">${label}</div><div class="tr-big ${c}">${value}</div></div>`;
@@ -84,14 +104,20 @@
       <td>${esc(p.ticker)}<div class="p-muted small touch-only">realized ${signed(p.realized)}</div></td><td class="num ${p.qty < 0 ? 'down' : ''}">${p.qty.toLocaleString('en-US')}</td><td class="num">${px(p.avg)}</td>
       <td class="num">${px(p.last)}</td><td class="num ${cls(p.unrealized)}">${signed(p.unrealized)}</td></tr>`).join('')
       : '<tr><td colspan="5" class="p-muted">No positions.</td></tr>');
+    const broker = d.broker !== 'paper';
     put('trOrders', d.orders.length ? d.orders.map((o) => {
       const price = o.type === 'limit' ? ` @ ${px(o.limit_px)}` : o.type === 'stop' ? ` stop ${px(o.stop_px)}` : '';
       const tif = o.tif === 'gtc' ? 'until cancelled' : 'day';
+      // a broker's order: how much filled and how much remains, and why it stands as it does (IBKR's words)
+      const fills = broker && o.filled ? ` · ${Number(o.filled).toLocaleString('en-US')} filled${o.remaining != null ? `, ${Number(o.remaining).toLocaleString('en-US')} left` : ''}` : '';
+      const why = broker && o.why ? `<div class="p-muted small">${esc(o.why)}</div>` : '';
+      const change = broker && o.status === 'working' && o.type !== 'market'
+        ? `<button data-change="${esc(String(o.id))}" title="Change this order's quantity or price" aria-label="Change this order">Change</button>` : '';
       return `<tr title="${tif}${o.done_at ? ` · ${esc(o.status)} ${esc(fmtTime(o.done_at))}` : ''}">
         <td>${when(o.placed_at)}</td>
         <td><span class="${o.side === 'buy' ? 'up' : 'down'}">${esc(o.side)}</span> ${o.qty.toLocaleString('en-US')} ${esc(o.ticker)} ${esc(o.type)}${price}</td>
-        <td class="tr-${esc(o.status)}">${esc(o.status)}${o.fill_px != null ? ` ${px(o.fill_px)}` : ''}<div class="p-muted small touch-only">${tif}${o.done_at ? ` · ${when(o.done_at)}` : ''}</div></td>
-        <td>${['working', 'held'].includes(o.status) ? `<button data-cancel="${esc(String(o.id))}" title="Cancel this paper order" aria-label="Cancel this paper order">✕</button>` : ''}</td></tr>`;
+        <td class="tr-${esc(o.status)}">${esc(o.status)}${o.fill_px != null ? ` ${px(o.fill_px)}` : ''}${fills}<div class="p-muted small touch-only">${tif}${o.done_at ? ` · ${when(o.done_at)}` : ''}</div>${why}</td>
+        <td>${change}${['working', 'held'].includes(o.status) ? `<button data-cancel="${esc(String(o.id))}" title="Cancel this paper order" aria-label="Cancel this paper order">✕</button>` : ''}</td></tr>`;
     }).join('') : '<tr><td colspan="4" class="p-muted">No orders yet.</td></tr>');
   }
 
@@ -164,11 +190,16 @@
     buttons.forEach((b) => { b.disabled = true; });
     try {
       const o = await apiWrite('POST', '/api/trading/orders', body);
-      if (attempt === sent) attempt = null;  // placed: its name is spent
-      msg.className = 'small up';
-      msg.textContent = `${ticket.broker ? 'IBKR paper' : 'Paper'} order ${o.id}: ${o.side} ${o.qty} ${o.ticker}, ${o.status}${o.fill_px != null ? ` at ${px(o.fill_px)}` : ''}${o.why ? ` (${o.why})` : ''}`;
+      // IBKR has not acknowledged it yet ("pending confirmation"): the name is kept, so a press again with the same
+      // ticket retries under it and is reconciled with what IBKR holds, never a second order (M8 of the safety review)
+      const pending = ['pending confirmation', 'submitting'].includes(o.status);
+      if (attempt === sent && !pending) attempt = null;  // placed (or its name spent): the next press is a new order
+      msg.className = pending || o.status === 'unknown' ? 'small down' : 'small up';
+      msg.textContent = `${ticket.broker ? 'IBKR paper' : 'Paper'} order ${o.id}: ${o.side} ${o.qty} ${o.ticker}, ${o.status}${o.fill_px != null ? ` at ${px(o.fill_px)}` : ''}${o.why ? ` (${o.why})` : ''}`
+        + (pending ? ': press it again to check with IBKR (the same order, never a second)' : '');
       load();
     } catch (err) {
+      if (err.data?.attempt === 'unknown' && attempt === sent) attempt = null;  // spent: a press again is a new order
       msg.className = 'small down';
       msg.textContent = err.message || String(err);
     } finally {
@@ -222,6 +253,34 @@
     const tab = e.target.closest('#trBrokers button[data-broker]');
     if (tab) {  // another broker's account: its own view, ticket and orders
       if (tab.dataset.broker !== T.broker) { T.broker = tab.dataset.broker; T.drawn = null; load(); }
+      return;
+    }
+    if (e.target.id === 'trResume') {  // a broker halted on a mismatch: orders again, once you looked
+      const d = T.data || {};
+      try { await apiWrite('POST', '/api/trading/resume', { broker: d.broker, account: d.account?.id }); load(); } catch (err) { showError(err); }
+      return;
+    }
+    if (e.target.id === 'trCancelAll') {  // one cancel per working order Liminal placed here; nothing of others'
+      const d = T.data || {};
+      if (!confirm(`Cancel all ${e.target.dataset.count} working orders Liminal placed on this account? Orders placed elsewhere stay.`)) return;
+      try { await apiWrite('POST', '/api/trading/cancel-all', { broker: d.broker, account: d.account?.id }); load(); } catch (err) { showError(err); }
+      return;
+    }
+    const ch = e.target.closest('button[data-change]');
+    if (ch) {  // a broker's working order: its quantity and its limit or stop price changed, under its own name
+      const d = T.data || {};
+      const o = (d.orders || []).find((x) => String(x.id) === ch.dataset.change);
+      if (!o) return;
+      const field = o.type === 'limit' ? 'limit' : 'stop';
+      const qty = prompt(`Quantity of this ${o.type} order (now ${o.qty}):`, String(o.qty));
+      if (qty == null) return;
+      const price = prompt(`${field === 'limit' ? 'Limit' : 'Stop'} price (now ${px(o[`${field}_px`])}):`, String(o[`${field}_px`] ?? ''));
+      if (price == null) return;
+      try {
+        await apiWrite('POST', '/api/trading/modify', { broker: d.broker, account: d.account?.id, id: o.id, ref: o.ref,
+                                                         ticker: o.ticker, qty: Number(qty), [field]: Number(price) });
+        load();
+      } catch (err) { showError(err); }
       return;
     }
     const c = e.target.closest('button[data-cancel]');

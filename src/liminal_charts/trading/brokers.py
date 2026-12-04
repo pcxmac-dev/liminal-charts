@@ -8,23 +8,34 @@ placed in this app.
 
 Gate A (design-final.md §7.4) runs first, before any broker is looked up: the account id must be a
 paper account's, "paper-<n>" (the app's own book) or "ibkr-DU<digits>" (IBKR's paper account), and
-the broker's own report (not live; the account verified as paper) is checked after it, never alone.
+the broker's own report (not live; the account verified as paper) is checked after it, never alone;
+a broker's account must carry that broker's own prefix (BROKER_ACCOUNTS).
+
+Each broker's attempts (design §7.5, "the record before the frame") are kept in the main file's
+broker_attempts table, with its halt in broker_halts (BrokerAttempts): a name pressed again after a
+restart, the day's caps and a halt survive the app.
 """
 from __future__ import annotations
 
 import importlib
 import logging
 import re
+import sqlite3
 import sys
+import threading
 from typing import Callable, Iterable, Protocol
 
 log = logging.getLogger(__name__)
 
 LIVE_TRADING = False
 # gate A: the only account ids an order may name, matched whole (fullmatch: a "$" would let a trailing newline by)
-ORDER_ACCOUNTS = re.compile(r"(paper-\d+|ibkr-DU\d+)")
+ORDER_ACCOUNTS = re.compile(r"(paper-[0-9]+|ibkr-DU[0-9]+)")  # [0-9]: "\d" takes digits that are not ASCII
+# each broker plug-in's accounts, by its key: an account is only ever its own broker's (m8 of the safety review)
+BROKER_ACCOUNTS = {"ibkr": re.compile(r"ibkr-DU[0-9]+")}
 REAL_ORDERS_OFF = "real orders are off: paper accounts only (LIVE_TRADING)"
-BROKER_GROUP = "liminal.providers"  # the plug-ins' entry point group: a module there that defines BROKER(S) brings one
+# the broker plug-ins' own entry point group, read here only: under liminal.providers the library's registry refuses a
+# module that defines no PLUGIN (B3 of the correctness review), until libs item 1 makes BROKER a known name
+BROKER_GROUP = "liminal.brokers"
 BROKER_NAMES = ("BROKER", "BROKERS")
 
 SIDES = ("buy", "sell")
@@ -34,6 +45,10 @@ TIFS = ("day", "gtc")
 
 class LiveTradingOff(PermissionError):
     """Live trading is off: no order goes to a real account (answered 403)."""
+
+
+class BrokerNotReady(RuntimeError):
+    """A broker whose session is still connecting: refused, and said so (answered 409, not 403)."""
 
 
 class Broker(Protocol):
@@ -94,11 +109,20 @@ def gate_a(account, broker=None) -> None:
         raise LiveTradingOff(REAL_ORDERS_OFF)
     if broker is None:
         return
+    key = getattr(broker, "key", None)
+    own = BROKER_ACCOUNTS.get(key) if isinstance(key, str) else None
+    if own is None or not own.fullmatch(account):
+        raise LiveTradingOff(f"{REAL_ORDERS_OFF}: {masked(account)} is not an account of the broker {key!r}")
     if getattr(broker, "live_capable", True) is not False or getattr(broker, "live", True) is not False:
         raise LiveTradingOff(f"{REAL_ORDERS_OFF}: the broker says it can trade live")
     mine = [a for a in broker.accounts() if a.get("id") == account]
-    if not mine or mine[0].get("kind") != "paper" or mine[0].get("verified") is not True:
-        why = getattr(broker, "status", lambda: {})().get("status") or "not verified"
+    if not mine or mine[0].get("kind") != "paper":
+        raise LiveTradingOff(f"{REAL_ORDERS_OFF}: {masked(account)} is not verified as a paper account (not verified)")
+    if mine[0].get("verified") is not True:
+        st = getattr(broker, "status", lambda: {})()
+        why = st.get("status") or "not verified"
+        if st.get("connected") is False:  # no session yet: refused all the same, in the words that fit (m9)
+            raise BrokerNotReady(f"the broker's session is not ready yet ({why}): nothing was sent; ask again")
         raise LiveTradingOff(f"{REAL_ORDERS_OFF}: {masked(account)} is not verified as a paper account ({why})")
 
 
@@ -183,3 +207,95 @@ def load_brokers(login=None, found: Iterable[tuple[str, Callable[[], object]]] |
     for where, why in errors:
         log.warning("broker plug-in %s left out: %s", where, why)
     return brokers, errors
+
+
+ATTEMPTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS broker_attempts (
+    broker      TEXT    NOT NULL,   -- the broker plug-in's key (ibkr)
+    attempt     TEXT    NOT NULL,   -- a place's name (ui:<the ticket's>, v1:<the desk's>); a change's <name>#change-<n>
+    ref         TEXT    NOT NULL,   -- the order's name (orderRef)
+    kind        TEXT    NOT NULL,   -- place | change | replaced (a place found nowhere and sent again)
+    account     TEXT,               -- masked (ibkr-DU…67): never in full
+    day         TEXT    NOT NULL,   -- its trading day (New York's date)
+    order_id    INTEGER,
+    perm_id     INTEGER,
+    status      TEXT    NOT NULL,   -- submitting | pending confirmation | working | held | filled | cancelled | ...
+    ticker      TEXT, side TEXT, qty REAL, type TEXT, limit_px REAL, stop_px REAL, tif TEXT,
+    notional    REAL,               -- USD, as the limits counted it
+    placed_at   INTEGER,            -- ms
+    updated_at  INTEGER,            -- ms
+    why         TEXT,
+    PRIMARY KEY (broker, attempt)
+);
+CREATE INDEX IF NOT EXISTS broker_attempts_day ON broker_attempts (broker, day);
+CREATE TABLE IF NOT EXISTS broker_halts (
+    broker      TEXT    PRIMARY KEY,
+    why         TEXT    NOT NULL,
+    at          INTEGER NOT NULL    -- ms
+);
+"""
+ATTEMPT_COLUMNS = ("attempt", "ref", "kind", "account", "day", "order_id", "perm_id", "status", "ticker", "side", "qty",
+                   "type", "limit_px", "stop_px", "tif", "notional", "placed_at", "updated_at", "why")
+UNSETTLED = ("submitting", "pending confirmation", "working", "held")
+
+
+class BrokerAttempts:
+    """A broker plug-in's attempts and its halt, in this app's main file (the plug-in's AttemptStore: design §7.5,
+    "the record before the frame"; M1, M4 and m6 of the safety review). Written before each frame and with each
+    answer, each write committed before it returns; on a connection and lock of their own (never _paper_lock)."""
+
+    durable = True
+
+    def __init__(self, connect: Callable[[], sqlite3.Connection], lock: threading.RLock, broker: str):
+        self.connect, self.lock, self.broker = connect, lock, broker
+        self._made_on: sqlite3.Connection | None = None  # the connection the tables were made on (additive schema)
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = self.connect()
+        if conn is not self._made_on:
+            conn.executescript(ATTEMPTS_SCHEMA)
+            conn.commit()
+            self._made_on = conn
+        return conn
+
+    def _rows(self, where: str, args: tuple) -> list[dict]:
+        cols = ", ".join(ATTEMPT_COLUMNS)
+        with self.lock:
+            cur = self._conn().execute(f"SELECT {cols} FROM broker_attempts WHERE broker = ? AND {where}",
+                                       (self.broker, *args))
+            return [dict(zip(ATTEMPT_COLUMNS, r)) for r in cur.fetchall()]
+
+    def get(self, attempt: str) -> dict | None:
+        rows = self._rows("attempt = ?", (attempt,))
+        return rows[0] if rows else None
+
+    def put(self, row: dict) -> None:
+        cols = ("broker", *ATTEMPT_COLUMNS)
+        with self.lock:
+            conn = self._conn()
+            conn.execute(f"INSERT OR REPLACE INTO broker_attempts ({', '.join(cols)}) "
+                         f"VALUES ({', '.join('?' for _ in cols)})", (self.broker, *(row.get(c) for c in ATTEMPT_COLUMNS)))
+            conn.commit()
+
+    def day(self, day: str) -> list[dict]:
+        return self._rows("day = ?", (day,))
+
+    def unsettled(self) -> list[dict]:
+        return self._rows(f"kind = 'place' AND status IN ({', '.join('?' for _ in UNSETTLED)})", UNSETTLED)
+
+    def halt(self) -> str | None:
+        with self.lock:
+            r = self._conn().execute("SELECT why FROM broker_halts WHERE broker = ?", (self.broker,)).fetchone()
+        return r[0] if r else None
+
+    def set_halt(self, why: str | None) -> None:
+        import time
+
+        with self.lock:
+            conn = self._conn()
+            if why is None:
+                conn.execute("DELETE FROM broker_halts WHERE broker = ?", (self.broker,))
+            else:
+                conn.execute("INSERT OR REPLACE INTO broker_halts (broker, why, at) VALUES (?, ?, ?)",
+                             (self.broker, why, int(time.time() * 1000)))
+            conn.commit()

@@ -166,6 +166,10 @@ class ChartApp:
         # socket work runs outside every lock of this app, _paper_lock above all (design-final.md §7.3)
         self._brokers: dict | None = None
         self._brokers_lock = threading.Lock()
+        # their attempts and halts (trading/brokers.BrokerAttempts: the record before the frame, §7.5), on a connection
+        # and lock of their own in the main file, opened on first use
+        self._attempts_store = None
+        self._attempts_lock = threading.RLock()
         # (profile, layout, page) -> the newest generation of that page's saves written (update_layout), the one
         # touched longest ago dropped first past LAYOUT_SAVES_KEPT
         self._layout_saves: OrderedDict[tuple, int] = OrderedDict()
@@ -233,7 +237,14 @@ class ChartApp:
             try:
                 b.close()
             except Exception as e:  # noqa: BLE001 - one broker's failure to end keeps no store open
-                print(f"a broker plug-in did not end cleanly: {type(e).__name__}: {e}", file=sys.stderr)
+                # to the app's log (the frame's Logger: liminal.log, stamped with its source, liminal-libs 1.115.0),
+                # not stderr, which the service or the keeper sends nowhere
+                (getattr(self.frame, "log", None) or (lambda m: print(m, file=sys.stderr, flush=True)))(
+                    f"a broker plug-in did not end cleanly: {type(e).__name__}: {e}")
+        with self._attempts_lock:  # the brokers' attempts: opened again on their next write
+            if self._attempts_store is not None:
+                self._attempts_store.close()
+            self._attempts_store = None
         with self._monitor_lock:
             if self._monitor is not None:
                 self._monitor.stop()
@@ -1065,6 +1076,9 @@ class ChartApp:
         if self.settings.offline:
             raise RuntimeError("offline (LIMINAL_OFFLINE): this copy of the app saves no settings")
         if plugin not in providers() and plugin not in publishers() and plugin not in assistants():
+            b = self._broker_named(plugin)
+            if b is not None:  # a broker plug-in's pairs (IBKR's account and caps: m14 / B3 of the reviews)
+                return self._set_broker_pair(plugin, b, variable, value)
             raise LookupError(f"no plugin named {plugin}")
         if not any(k.name == variable for k in plugin_keys(plugin)):
             raise LookupError(f"{plugin} reads no variable {variable}")
@@ -1075,6 +1089,30 @@ class ChartApp:
         with self._settings_lock:
             self._settings_at = 0.0  # looked at again on the next request
         self._plugins_cache = None
+        return {"plugin": plugin, "variable": variable, "set": value is not None}
+
+    def _broker_named(self, plugin: str):
+        """The attached broker plug-in by its key, its plugin's name or its own (ibkr, ibkrbroker), or None."""
+        return next((b for k, b in self.brokers.items()
+                     if plugin and plugin in (k, getattr(b, "part_of", None), getattr(b, "name", None))), None)
+
+    def _set_broker_pair(self, plugin: str, b, variable: str, value: str | None) -> dict:
+        """One of a broker's pairs (its KEYS), kept for the signed-in user through the Login (never a settings file),
+        and read by the broker at its next order or poll."""
+        from liminal_libs.apps.authorization import Unauthorized
+        from liminal_libs.sources import keys
+
+        if not any(k.name == variable for k in getattr(b, "KEYS", ())):
+            raise LookupError(f"{plugin} reads no variable {variable}")
+        why = keys.refusal(variable)
+        if why:
+            raise LookupError(why)
+        try:
+            self.login.save(variable, None if value is None else keys.clean(value))
+        except Unauthorized as e:
+            raise RuntimeError(str(e)) from None
+        if hasattr(b, "use_login"):
+            b.use_login(self.login)  # its cached pairs dropped: the next read sees the new value
         return {"plugin": plugin, "variable": variable, "set": value is not None}
 
     @staticmethod
@@ -1342,8 +1380,25 @@ class ChartApp:
             if self._brokers is None:
                 from ..trading.brokers import load_brokers
 
-                self._brokers, _ = load_brokers(self.login)
+                found, _ = load_brokers(self.login)
+                self._brokers = self._attach_brokers(found)
             return self._brokers
+
+    def _attempts_connection(self):
+        """The brokers' attempts' connection to the main file (opened again after a quiet release)."""
+        with self._attempts_lock:
+            if self._attempts_store is None:
+                self._attempts_store = self.store.reader()
+            return self._attempts_store.conn
+
+    def _attach_brokers(self, brokers: dict) -> dict:
+        """Each broker given its durable record of attempts and halt in the main file (BrokerAttempts)."""
+        from ..trading.brokers import BrokerAttempts
+
+        for key, b in brokers.items():
+            if hasattr(b, "use_attempts"):
+                b.use_attempts(BrokerAttempts(self._attempts_connection, self._attempts_lock, key))
+        return brokers
 
     @_heavy
     def trading(self, broker: str | None = None) -> dict:
@@ -1353,11 +1408,12 @@ class ChartApp:
 
         attached = self.brokers
         listed = [{"key": "paper", "label": "Paper (simulated)", "live": False, "status": "ready"}]
+        states = {}
         for key, b in attached.items():
-            st = b.status()  # from the plug-in's view: no socket work
+            st = states[key] = b.status()  # from the plug-in's view: no socket work
             listed.append({"key": key, "label": b.label, "live": False, "attached": True,
                            "status": st.get("status") or "not connected", "accounts": b.accounts(),
-                           "limits": st.get("limits"), "today": st.get("today")})
+                           "limits": st.get("limits"), "today": st.get("today"), "halted": st.get("halted")})
         listed += [p for p in PLANNED if p["key"] not in attached]
         if broker and broker != "paper":
             b = attached.get(broker)
@@ -1365,13 +1421,17 @@ class ChartApp:
                 raise LookupError(f"no broker {broker}")
             accounts = b.accounts()
             account = accounts[0]["id"] if accounts else None
+            st = states[broker]
             empty = {"account": {"id": account, "cash": None, "equity": None, "realized": None, "unrealized": None,
-                                 "fees": None}, "positions": [], "orders": []}
+                                 "fees": None}, "positions": [], "orders": [], "alerts": []}
+            # under WSL the broker's own words (IBKR runs from the Windows apps), else what is missing
+            unset = st.get("status") if st.get("wsl") else "set your paper account on its page"
             try:
-                view = b.summary(account) if account else {**empty, "status": "set your paper account on its page"}
+                view = b.summary(account) if account else {**empty, "status": unset}
             except RuntimeError as e:  # the broker cannot answer now: its reason, in words
                 view = {**empty, "status": str(e)}
-            return {"brokers": listed, "liveTrading": False, "broker": broker, **view}
+            return {"brokers": listed, "liveTrading": False, "broker": broker, "limits": st.get("limits"),
+                    "today": st.get("today"), "halted": st.get("halted"), **view}
         with self._paper_lock:
             book = self.paper.summary()
         return {"brokers": listed, "liveTrading": False, "broker": "paper", **book}
@@ -1420,6 +1480,30 @@ class ChartApp:
         """A broker plug-in's working order cancelled (the Trading view's ✕ on an IBKR order)."""
         b, account = self._broker_for(body)
         return b.cancel(account, int(body.get("id")))
+
+    def trade_modify_broker(self, body: dict) -> dict:
+        """A broker plug-in's working order changed (the Trading view's Change: quantity, limit, stop or time in
+        force), under its own name, with the chart's newest minute close as the reference for the limits."""
+        b, account = self._broker_for(body)
+        changes = {k: body[k] for k in ("qty", "limit", "stop", "tif") if body.get(k) not in (None, "")}
+        if not changes:
+            raise ValueError("a change names the quantity, the limit, the stop or the time in force")
+        ticker = str(body.get("ticker") or "").strip().upper()
+        ref_px, ref_ms = self._reference(body.get("source") or "*", ticker) if ticker else (None, None)
+        changes.update(reference_price=ref_px, reference_ms=ref_ms)
+        return b.modify(account, int(body.get("id")), changes, str(body.get("ref") or ""))
+
+    def trade_cancel_ours(self, body: dict) -> dict:
+        """"Cancel all Liminal orders" on a broker plug-in's account: one cancel per working order Liminal placed there,
+        never a global cancel (other programs' orders untouched)."""
+        b, account = self._broker_for(body)
+        return b.cancel_ours(account)
+
+    def trade_resume(self, body: dict) -> dict:
+        """"Resume after you looked": a broker halted on a mismatch may send orders again (your explicit control)."""
+        b, _account = self._broker_for(body)
+        b.resume()
+        return b.status()
 
     def trade_place(self, body: dict) -> dict:
         if str(body.get("broker") or "paper") != "paper" or str(body.get("account") or "").startswith("ibkr-"):
@@ -2479,22 +2563,35 @@ def make_handler(app: ChartApp, port_ref: list[int]):
                 if parts[:2] == ["", "v1"]:  # the Trading Desk's client API (gui/desk.py; Monday list item 37)
                     from . import desk; return desk.serve(self, app, method, self.path, body)  # noqa: E702
                 if parts[:3] == ["", "api", "trading"]:  # paper accounts only: live trading is off
-                    try:
-                        if method == "POST" and parts[3:] == ["orders"]:
-                            return self._json(app.trade_place(body), HTTPStatus.CREATED)
-                        if method == "POST" and parts[3:] == ["cancel"]:  # a broker plug-in's order (IBKR paper)
-                            return self._json(app.trade_cancel_broker(body))
-                        if method == "DELETE" and len(parts) == 5 and parts[3] == "orders":
-                            return self._json(app.trade_cancel(int(parts[4])))
-                        if method == "POST" and parts[3:] == ["reset"]:
-                            return self._json(app.trade_reset(body))
+                    routes = {("POST", "orders"): app.trade_place, ("POST", "cancel"): app.trade_cancel_broker,
+                              ("POST", "modify"): app.trade_modify_broker, ("POST", "cancel-all"): app.trade_cancel_ours,
+                              ("POST", "resume"): app.trade_resume, ("POST", "reset"): app.trade_reset}
+                    call = routes.get((method, "/".join(parts[3:])))
+                    if call is None and method == "DELETE" and len(parts) == 5 and parts[3] == "orders":
+                        call = lambda _b: app.trade_cancel(int(parts[4]))  # noqa: E731
+                    if call is None:
+                        return self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                    try:  # the call answered first, then written: a write that fails is the page gone, nothing else
+                        out = call(body)
                     except PermissionError as e:  # gate A, or a broker's own gate: real orders are off
                         return self._json({"error": str(e)}, HTTPStatus.FORBIDDEN)
                     except (ValueError, LookupError):
                         raise
                     except RuntimeError as e:  # a broker that cannot do it now (IB Gateway not answering, halted)
-                        return self._json({"error": str(e)}, HTTPStatus.CONFLICT)
-                    return self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                        err = {"error": str(e)}
+                        if getattr(e, "attempt", None) == "unknown":
+                            err["attempt"] = "unknown"  # the name is spent: the page asks with a new one
+                        return self._json(err, HTTPStatus.CONFLICT)
+                    except OSError as e:  # a broker's link that failed under it (m4): answered, never dropped
+                        return self._json({"error": f"the broker's link failed: {type(e).__name__}"}, HTTPStatus.CONFLICT)
+                    if parts[3:] == ["orders"]:
+                        # placed (201); sent and not yet acknowledged by IBKR (202: the page keeps the name, so a press
+                        # again retries under it and reconciles: M8 of the safety review); a name spent (200)
+                        st = out.get("status") if isinstance(out, dict) else None
+                        code = (HTTPStatus.ACCEPTED if st in ("pending confirmation", "submitting")
+                                else HTTPStatus.OK if st == "unknown" else HTTPStatus.CREATED)
+                        return self._json(out, code)
+                    return self._json(out)
                 # its frame's own writes (the integrator's: the database plugins' instances, the auditors' asks; and every
                 # app's Codebase, its remotes asked on the user's click: POST /api/codebase/fetch, Monday list item 15)
                 if parts[:3] in (["", "api", "databases"], ["", "api", "auditor"], ["", "api", "codebase"]):

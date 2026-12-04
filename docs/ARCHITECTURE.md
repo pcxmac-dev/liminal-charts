@@ -1717,32 +1717,60 @@ older than 1.115.0.
 The broker plug-ins reach the Trading view (design: Desktop/planning/logs/2026-12-03/ibkr/design-final.md §3.4, §7.4;
 the plug-in is plugin-integrator-ibkr 0.1.0, built in `incoming/`).
 
-- **The loader** (`trading/brokers.load_brokers`): each module of the plug-ins' entry point group `liminal.providers`
-  (and the plugin directory's checkouts) that defines `BROKER` or `BROKERS` brings a broker, made once
-  (`ChartApp.brokers`) and given this app's login for its pairs (`use_login`). A broker that says it can trade live
+- **The loader** (`trading/brokers.load_brokers`): each module of the broker plug-ins' own entry point group
+  `liminal.brokers` (and the plugin directory's checkouts) that defines `BROKER` or `BROKERS` brings a broker, made once
+  (`ChartApp.brokers`), given this app's login for its pairs (`use_login`) and its durable record of attempts
+  (`use_attempts`, below). The group is the brokers' own because the library's registry, which reads
+  `liminal.providers`, refuses a module that defines no PLUGIN (the correctness review's B3), until libs item 1 makes
+  BROKER a known name. A broker that says it can trade live
   (`live_capable`, `live`) or is not of the kind "broker" is refused, a second of one key too, and
   LIMINAL_PLUGINS_LOADED is kept (a part's plugin keeps it). With none attached, IBKR stays "planned".
 - **Gate A** (`brokers.gate_a`): `LIVE_TRADING = False` and `ORDER_ACCOUNTS`, `paper-<n>` or `ibkr-DU<digits>`,
-  matched whole (`fullmatch`: the design's `^...$` lets a trailing newline by), checked first, before any broker is
-  looked up; then the broker's own report (not live, the account verified as paper), never alone. Refusals are
-  `LiveTradingOff`, now a PermissionError: 403. An account id is never in full in an error (`brokers.masked`:
+  matched whole (`fullmatch`: the design's `^...$` lets a trailing newline by; `[0-9]`, as `\d` takes digits that are
+  not ASCII), checked first, before any broker is looked up; then the account must carry the broker's own prefix
+  (`BROKER_ACCOUNTS`: ibkr's `ibkr-DU<digits>`), then the broker's own report (not live, the account verified as
+  paper), never alone. Refusals are `LiveTradingOff`, a PermissionError: 403; a broker whose session is still
+  connecting is refused as `BrokerNotReady`: 409. An account id is never in full in an error (`brokers.masked`:
   "ibkr-DU…67").
+- **The attempts** (`brokers.BrokerAttempts`, the plug-in's AttemptStore: design §7.5, "the record before the frame"):
+  the `broker_attempts` table in the main file (by broker and attempt: a place's name, a change's `<name>#change-<n>`;
+  its day, ids, status, order and notional; the account masked) and `broker_halts`, an additive schema made on first
+  use, on a connection and lock of their own (never `_paper_lock`), each write committed before it returns. The plug-in
+  writes the row before the frame and updates it with IBKR's answers; after a restart a name is found there (one whose
+  trading day is over is "unknown", never placed again), the day's caps count from it, and a halt stays until "Resume
+  after you looked".
 - **The routes**: `GET /api/trading?broker=ibkr` lists the attached broker (its status, accounts, limits and today's
   counts, from its own view: no socket work) and reads its account outside `_paper_lock` (a broker that cannot answer
-  says why in `status`). `POST /api/trading/orders` with `broker` and `account` goes to the broker under the ticket's
-  name, `ui:<clientId>`, with the chart's newest minute close as the reference price for its limits; `POST
-  /api/trading/cancel` `{broker, account, id}` cancels a broker's order (the ✕; a DELETE stays the paper book's). A
-  broker's refusal: PermissionError 403, ValueError 400, a broker that cannot now (RuntimeError) 409. No lock of this
-  app is held while a broker waits on IB Gateway. The quiet release ends each broker's session (`close`).
+  says why in `status`; under WSL, the broker's own words), with its limits in use, today's counts, its halt and its
+  alerts. `POST /api/trading/orders` with `broker` and `account` goes to the broker under the ticket's name,
+  `ui:<clientId>`, with the chart's newest minute close as the reference price for its limits: 201 placed, **202** sent
+  and not yet acknowledged by IBKR ("pending confirmation": the page keeps the name, so a press again retries under it
+  and is reconciled, never a second order: the safety review's M8), 200 for a name already spent ("unknown"). `POST
+  /api/trading/cancel` `{broker, account, id}` cancels a broker's order (the ✕; a DELETE stays the paper book's);
+  `/api/trading/modify` `{broker, account, id, ref, ticker, qty|limit|stop|tif}` changes one (Change);
+  `/api/trading/cancel-all` `{broker, account}` cancels every working order Liminal placed there (one cancel each, never
+  a global cancel); `/api/trading/resume` `{broker, account}` lifts a halt. Each goes through gate A first. A broker's
+  refusal: PermissionError 403, ValueError 400, a broker that cannot now (RuntimeError) 409, with `attempt: "unknown"`
+  when the name is spent; an OSError from its link 409, answered (never taken for the page gone). The call is answered
+  before the response is written. No lock of this app is held while a broker waits on IB Gateway. The quiet release
+  ends each broker's session (`close`) and the attempts' connection.
+- **Its pairs** (`set_key`): `POST /api/plugins/key` with a broker's key (`ibkr`) and one of its KEYS is kept for the
+  signed-in user through the Login (`login.save`, never a settings file) and read by the broker at its next order.
 - **The page** (trading.js): a plug-in's broker tab is picked even while not ready (its status shown under the tabs);
-  its ticket carries the broker and account; its ✕ posts the cancel.
+  its ticket carries the broker and account; its ✕ posts the cancel; Change asks the quantity and the price; "Cancel all
+  Liminal orders" (confirmed, with the count); the alerts and, when halted, "Resume after you looked"; the limits in
+  use and today's counts; each order's fills and remaining and IBKR's words. apiWrite's error carries the answer's
+  status and body.
 
 Not in this step (design M1, still to do): the library's `sources/broker.py` (BrokerPlugin, `attach_registry`
-attaching brokers), the `broker_attempts` table, PaperBroker, `trade_modify` and "Cancel all Liminal orders" on the
-page, and the desk (M3). Tests: tests/test_trading_brokers.py, through the routes in memory (no port): gate A's
-allowlist with a stand-in broker that says "paper" for "ibkr-U1234567" (403, nothing reaches it), the broker's report
-after it, the order placed with `_paper_lock` free (shown by order), the loader's refusals and the selection, and,
-where the plug-in's checkout is beside them, the ticket through the real plug-in on its stand-in Gateway.
+attaching brokers; then the plug-in moves back to the library's registry), PaperBroker, and the desk (M3). Tests:
+tests/test_trading_brokers.py, through the routes in memory (no port): gate A's allowlist with a stand-in broker that
+says "paper" for "ibkr-U1234567" (403, nothing reaches it), an account of another broker (403), a session still
+connecting (409), the broker's report after it, the order placed with `_paper_lock` free (shown by order), 202 for a
+lost answer, the attempts' row in the main file before the frame, the day's count and a halt across a restart, Change,
+Cancel all and Resume, a broker's pairs set through the Login, the loader's refusals and the selection, and, where the
+plug-in's checkout is beside them, the ticket through the real plug-in on its stand-in Gateway; the page's script in
+tests/test_frontend_guards.py.
 
 ## State (2026-10-24)
 

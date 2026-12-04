@@ -3831,7 +3831,12 @@ async function apiWrite(method, path, body, { keepalive = false } = {}) {
   });
   const data = await res.json();
   if (res.status === 409 && data.reload) location.reload();  // this page's profile is not the one signed in now
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) {  // the answer's status and body ride on the error (the Trading ticket reads a spent name from them)
+    const err = new Error(data.error || res.statusText);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 

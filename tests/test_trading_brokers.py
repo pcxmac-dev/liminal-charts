@@ -19,7 +19,8 @@ import pytest
 from liminal_libs.storage import Store
 from liminal_charts.gui.server import ChartApp, make_handler
 from liminal_charts.trading import brokers
-from liminal_charts.trading.brokers import LIVE_TRADING, ORDER_ACCOUNTS, LiveTradingOff, gate_a, load_brokers, masked
+from liminal_charts.trading.brokers import (BROKER_GROUP, LIVE_TRADING, ORDER_ACCOUNTS, BrokerNotReady, LiveTradingOff,
+                                           gate_a, load_brokers, masked)
 
 DU = "ibkr-DU1234567"
 NOW = 1_796_396_400_000
@@ -99,6 +100,17 @@ class StandInBroker:
         self.calls.append(("cancel", account, order_id))
         return {"id": order_id, "status": "cancelled"}
 
+    def modify(self, account, order_id, changes, ref):
+        self.calls.append(("modify", account, order_id, changes, ref))
+        return {"id": order_id, "status": "working", "ref": ref}
+
+    def cancel_ours(self, account):
+        self.calls.append(("cancel_ours", account))
+        return {"cancelled": [900001], "orders": [], "incomplete": False, "unconfirmed": []}
+
+    def resume(self):
+        self.calls.append(("resume",))
+
     def close(self):
         self.closed += 1
 
@@ -125,7 +137,7 @@ def test_the_constants():
     for ok in ("paper-1", "paper-42", "ibkr-DU1", "ibkr-DU1234567"):
         assert ORDER_ACCOUNTS.fullmatch(ok)
     for bad in ("ibkr-U1234567", "ibkr-DU", "DU1234567", "ibkr-du123", "ibkr-DU123x", "paper-", "ibkr-DF123",
-                "ibkr-DU123\n", "", "live-1"):
+                "ibkr-DU123\n", "", "live-1", "ibkr-DU\u0661\u0662\u0663", "paper-\u0661"):  # digits not ASCII too (m8)
         assert not ORDER_ACCOUNTS.fullmatch(bad), bad
         with pytest.raises(LiveTradingOff):
             gate_a(bad)
@@ -284,7 +296,7 @@ def test_the_loader_keeps_the_plugin_selection(monkeypatch):
 
 
 # -- with the plug-in itself, where its checkout is beside these tests (skipped elsewhere) ---------------------------
-def _plugin_rig():
+def _plugin_rig(**kw):
     ibkr = pytest.importorskip("plugin_integrator_ibkr")
     import importlib
     import importlib.util
@@ -299,7 +311,7 @@ def _plugin_rig():
         sys.modules["ibkr_plugin_tests"] = pkg
         spec.loader.exec_module(pkg)
     rig = importlib.import_module("ibkr_plugin_tests.conftest").Rig  # its rig: stand-in Gateway, fake clock, login
-    return rig()
+    return rig(**kw)
 
 
 def test_the_ticket_through_the_real_plug_in_on_its_stand_in_gateway(app, caplog):
@@ -307,10 +319,11 @@ def test_the_ticket_through_the_real_plug_in_on_its_stand_in_gateway(app, caplog
 
     caplog.set_level(logging.DEBUG)
     rig = _plugin_rig()
-    app._brokers = {"ibkr": rig.broker}
+    app._brokers = app._attach_brokers({"ibkr": rig.broker})
     app._reference = lambda source, ticker: (100.0, rig.clock.now_ms() - 60_000)
     status, err = _route(app, "POST", "/api/trading/orders", TICKET)
-    assert status == 403 and "not verified" in err["error"]  # no session yet: gate A takes the broker's report
+    assert status == 409 and "not ready yet" in err["error"]  # no session yet: refused, in the words for it (m9)
+    assert not rig.placed()
     status, view = _route(app, "GET", "/api/trading?broker=ibkr")  # the view asks: a session in the background
     assert status == 200 and view["status"]
     rig.spawned.pop()()
@@ -328,3 +341,200 @@ def test_the_ticket_through_the_real_plug_in_on_its_stand_in_gateway(app, caplog
                                                               "account": "ibkr-DU7654321"})
     assert status == 403 and "7654321" not in err["error"]
     assert "1234567" not in caplog.text
+
+
+# -- the reviews of M1 (2026-12-04): m1-review-safety.md and m1-review-correctness.md ------------------------------------
+def _real(app, **kw):
+    """The real plug-in on its stand-in Gateway, attached as the app attaches it (its attempts in this app's file),
+    connected, with the chart's reference price fresh."""
+    rig = _plugin_rig(**kw)
+    app._brokers = app._attach_brokers({"ibkr": rig.broker})
+    app._reference = lambda source, ticker: (100.0, rig.clock.now_ms() - 60_000)
+    rig.connect()
+    return rig
+
+
+def _rows(app, where="1 = 1"):
+    conn = app._attempts_connection()
+    cols = ("attempt", "kind", "status", "account", "order_id")
+    return [dict(zip(cols, r)) for r in conn.execute(f"SELECT {', '.join(cols)} FROM broker_attempts WHERE {where}")]
+
+
+def test_S_m8_gate_a_ties_an_account_to_its_own_broker(app):
+    b = StandInBroker([{"id": DU, "kind": "paper", "verified": True}], app)
+    b.key = "other"
+    app._brokers = {"other": b}
+    status, err = _route(app, "POST", "/api/trading/orders", {**TICKET, "broker": "other"})
+    assert status == 403 and "not an account of the broker 'other'" in err["error"] and b.calls == []
+
+
+def test_C_m9_a_broker_still_connecting_is_not_ready_not_forbidden(app):
+    b = _with(app, StandInBroker([{"id": DU, "kind": "paper", "verified": False}], app))
+    b.status = lambda: {"status": "not connected", "connected": False}
+    status, err = _route(app, "POST", "/api/trading/orders", TICKET)
+    assert status == 409 and "not ready yet" in err["error"] and b.calls == []
+    with pytest.raises(BrokerNotReady):
+        gate_a(DU, b)
+
+
+def test_S_M8_an_order_ibkr_has_not_acknowledged_is_202_and_a_spent_name_says_so(app):
+    b = _with(app, StandInBroker(app=app))
+    b.place = lambda account, order, ref: {"id": 1, "ref": ref, "status": "pending confirmation"}
+    assert _route(app, "POST", "/api/trading/orders", TICKET)[0] == 202  # the page keeps its name
+    b.place = lambda account, order, ref: {"id": 1, "ref": ref, "status": "unknown"}
+    assert _route(app, "POST", "/api/trading/orders", TICKET)[0] == 200
+
+    class Spent(RuntimeError):
+        attempt = "unknown"
+
+    def spent(account, order, ref):
+        raise Spent("ui:page-1: unknown: ask again with a new authorization (a new name)")
+    b.place = spent
+    status, err = _route(app, "POST", "/api/trading/orders", TICKET)
+    assert status == 409 and err["attempt"] == "unknown"
+
+
+def test_S_M8_through_the_plug_in_a_lost_answer_is_202_and_the_same_name_reconciles(app):
+    rig = _real(app)
+    rig.gateway.mode = "silent"
+    status, first = _route(app, "POST", "/api/trading/orders", TICKET)
+    assert status == 202 and first["status"] == "pending confirmation"
+    rig.gateway.mode = "accept"
+    status, again = _route(app, "POST", "/api/trading/orders", TICKET)  # the page kept the name: the same order
+    assert status == 201 and again["status"] == "working" and again["permId"] and len(rig.placed()) == 1
+
+
+def test_S_M1_the_attempts_row_is_in_the_main_file_before_the_frame(app):
+    rig = _real(app)
+    seen = []
+    real = rig.gateway.place
+
+    def place(t, w):
+        seen.extend(_rows(app))
+        real(t, w)
+    rig.gateway.place = place
+    status, _ = _route(app, "POST", "/api/trading/orders", TICKET)
+    assert status == 201
+    assert seen == [{"attempt": "ui:page-1", "kind": "place", "status": "submitting", "account": "DU…67",
+                     "order_id": 1}]
+    assert _rows(app)[0]["status"] == "working"
+
+
+def test_S_M4_S_m6_the_days_count_and_a_halt_survive_a_restart_through_the_main_file(app):
+    rig = _real(app)
+    for i in range(20):
+        status, o = _route(app, "POST", "/api/trading/orders", {**TICKET, "clientId": f"n{i}", "qty": 1})
+        assert status == 201
+        rig.gateway.orders[o["orderId"]].status = "Cancelled"
+        rig.gateway.completed_forgotten.add(o["orderId"])
+    rig.gateway.mode = "mangle"
+    rig.broker._set_halt("IBKR holds an order other than the one sent (quantity): nothing more is sent until you look")
+    again = _plugin_rig(gateway=rig.gateway)  # the integrator restarted: a new broker on the same file
+    app._brokers = app._attach_brokers({"ibkr": again.broker})
+    again.connect()
+    assert again.broker.status()["halted"] and again.broker.status()["today"]["orders"] == 20
+    status, err = _route(app, "POST", "/api/trading/orders", {**TICKET, "clientId": "n20", "qty": 1})
+    assert status == 409 and "nothing more is sent" in err["error"]
+    status, st = _route(app, "POST", "/api/trading/resume", {"broker": "ibkr", "account": DU})
+    assert status == 200 and st["halted"] is None
+    rig.gateway.mode = "accept"
+    status, err = _route(app, "POST", "/api/trading/orders", {**TICKET, "clientId": "n20", "qty": 1})
+    assert status == 400 and "20 orders today" in err["error"] and len(rig.placed()) == 20
+
+
+def test_C_M8_S_m7_change_and_cancel_all_go_through_gate_a_first(app):
+    b = _with(app, StandInBroker(app=app))
+    change = {"broker": "ibkr", "account": DU, "id": 900001, "ref": "ui:page-1", "ticker": "acme", "limit": 99.0}
+    for path, body in (("/api/trading/modify", change), ("/api/trading/cancel-all", {"broker": "ibkr", "account": DU}),
+                       ("/api/trading/resume", {"broker": "ibkr", "account": DU})):
+        status, _ = _route(app, "POST", path, {**body, "account": "ibkr-U1234567"})
+        assert status == 403 and b.calls == [], path
+    status, out = _route(app, "POST", "/api/trading/modify", change)
+    (_, account, oid, changes, ref), = b.calls
+    assert status == 200 and (account, oid, ref) == (DU, 900001, "ui:page-1")
+    assert changes == {"limit": 99.0, "reference_price": 100.0, "reference_ms": NOW - 60_000}
+    status, out = _route(app, "POST", "/api/trading/cancel-all", {"broker": "ibkr", "account": DU})
+    assert status == 200 and b.calls[-1] == ("cancel_ours", DU)
+    assert _route(app, "POST", "/api/trading/resume", {"broker": "ibkr", "account": DU})[0] == 200
+    assert b.calls[-1] == ("resume",)
+
+
+def test_C_M8_through_the_plug_in_change_and_cancel_all(app):
+    from plugin_integrator_ibkr.wire.codec_text import ToGateway
+
+    rig = _real(app)
+    status, o = _route(app, "POST", "/api/trading/orders", {**TICKET, "type": "limit", "limit": 99.5})
+    assert status == 201
+    status, changed = _route(app, "POST", "/api/trading/modify", {"broker": "ibkr", "account": DU, "id": o["id"],
+                                                                  "ref": o["ref"], "ticker": "ACME", "limit": "99.25"})
+    assert status == 200 and changed["limit_px"] == 99.25 and changed["status"] == "working"
+    assert [r["attempt"] for r in _rows(app, "kind = 'change'")] == ["ui:page-1#change-1"]
+    status, out = _route(app, "POST", "/api/trading/cancel-all", {"broker": "ibkr", "account": DU})
+    assert status == 200 and out["orders"][0]["status"] == "cancelled"
+    assert ToGateway.CANCEL_EVERYTHING not in rig.gateway.ids() and len(rig.gateway.frames(ToGateway.ORDER_CANCEL)) == 1
+
+
+def test_C_m4_a_cancel_whose_write_fails_is_answered(app):
+    rig = _real(app)
+    status, o = _route(app, "POST", "/api/trading/orders", TICKET)
+    rig.t.cut = True
+    status, err = _route(app, "POST", "/api/trading/cancel", {"broker": "ibkr", "account": DU, "id": o["id"]})
+    assert status == 409 and "the cancel was not sent" in err["error"]
+
+
+def test_C_m4_an_os_error_from_a_broker_is_answered_409(app):
+    b = _with(app, StandInBroker(app=app))
+    b.cancel = lambda account, order_id: (_ for _ in ()).throw(ConnectionResetError("reset"))
+    status, err = _route(app, "POST", "/api/trading/cancel", {"broker": "ibkr", "account": DU, "id": 1})
+    assert status == 409 and "ConnectionResetError" in err["error"]
+
+
+class _SavingLogin:
+    """The Login interface's save and variables, in memory (the pairs are the signed-in user's)."""
+
+    def __init__(self, env):
+        self.env, self.saved = env, []
+
+    def variables(self, wanted):
+        return {k: v for k, v in self.env.items() if k in tuple(wanted)}
+
+    def save(self, variable, value):
+        self.saved.append((variable, value))
+        if value is None:
+            self.env.pop(variable, None)
+        else:
+            self.env[variable] = value
+        return "the login's variables"
+
+
+def test_S_m14_C_B3_a_brokers_pairs_are_set_from_the_page_through_the_login(app):
+    rig = _real(app)
+    login = _SavingLogin(rig.login.env)
+    app.login = login
+    rig.broker.use_login(login)
+    status, out = _route(app, "POST", "/api/plugins/key", {"plugin": "ibkr", "variable": "IBKR_MAX_QTY", "value": "5"})
+    assert status == 200 and out == {"plugin": "ibkr", "variable": "IBKR_MAX_QTY", "set": True}
+    assert login.saved == [("IBKR_MAX_QTY", "5")]
+    status, err = _route(app, "POST", "/api/trading/orders", TICKET)
+    assert status == 400 and "over your limit of 5" in err["error"] and not rig.placed()
+    status, _ = _route(app, "POST", "/api/plugins/key", {"plugin": "ibkr", "variable": "MASSIVE_API_KEY", "value": "x"})
+    assert status == 404 and len(login.saved) == 1
+
+
+def test_the_view_shows_a_brokers_limits_halt_and_alerts(app):
+    rig = _real(app)
+    rig.broker._set_halt("IBKR holds an order other than the one sent (quantity): nothing more is sent until you look")
+    status, view = _route(app, "GET", "/api/trading?broker=ibkr")
+    assert status == 200 and view["limits"]["maxQty"] == 100 and view["today"] == {"orders": 0, "notional": 0.0}
+    assert view["halted"] and view["alerts"] == [view["halted"]]
+
+
+def test_C_m9_under_wsl_the_view_says_ibkr_runs_from_windows(app):
+    b = _with(app, StandInBroker([], app))
+    b.status = lambda: {"status": "IBKR runs from the Windows apps on this PC", "wsl": True}
+    status, view = _route(app, "GET", "/api/trading?broker=ibkr")
+    assert status == 200 and view["status"] == "IBKR runs from the Windows apps on this PC"
+
+
+def test_C_B3_the_loader_reads_the_brokers_own_entry_point_group():
+    assert BROKER_GROUP == "liminal.brokers"

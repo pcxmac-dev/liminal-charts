@@ -532,9 +532,35 @@ def test_buy_and_sell_place_one_order_at_a_time_each_attempt_named():
     assert "if (!attempt || attempt.contents !== contents) attempt = { contents, id: attemptId() };" in place
     sent = place.index("await apiWrite('POST', '/api/trading/orders', body)")
     assert place.index("placing = true;") < sent and place.index("b.disabled = true;") < sent
-    # spent once an order is placed with it, never on a failure: that keeps it for the press again
+    # spent once an order is placed with it, never on a failure: that keeps it for the press again. An IBKR order that
+    # IBKR has not acknowledged yet ("pending confirmation", answered 202) keeps it too, so a press again retries under
+    # it and is reconciled, never a second order (M8 of the IBKR M1 safety review, 2026-12-04); a name the broker says
+    # is spent (unknown: its trading day is over) is dropped, on the error's own flag only
     tried, failed = place.split("} catch (err) {", 1)
-    assert tried.index("if (attempt === sent) attempt = null;") > tried.index("await apiWrite(")
-    assert "attempt = null" not in failed
+    assert "const pending = ['pending confirmation', 'submitting'].includes(o.status);" in tried
+    assert tried.index("if (attempt === sent && !pending) attempt = null;") > tried.index("const pending =")
+    assert tried.index("const pending =") > tried.index("await apiWrite(")
+    assert "if (attempt === sent) attempt = null;" not in tried
+    failed = failed.split("} finally {", 1)[0]
+    assert [ln.strip() for ln in failed.splitlines() if "attempt = null" in ln] == [
+        "if (err.data?.attempt === 'unknown' && attempt === sent) attempt = null;  // spent: a press again is a new order"]
     done = place.split("} finally {", 1)[1]
     assert "placing = false;" in done and "b.disabled = false;" in done
+
+
+def test_an_errors_status_and_body_ride_on_it():
+    """apiWrite's error carries the answer's status and body (the ticket reads a spent name from `attempt`)."""
+    write = _js("app.js").split("async function apiWrite(", 1)[1].split("\n}\n", 1)[0]
+    assert "err.status = res.status;" in write and "err.data = data;" in write and "throw err;" in write
+
+
+def test_the_trading_view_draws_a_brokers_alerts_halt_limits_and_its_controls():
+    """M8 of the correctness review, m7 of the safety review: Change, "Cancel all Liminal orders" (confirmed, with
+    the count), the alerts, the halt's "Resume after you looked", the limits in use and each order's fills."""
+    js = _js("trading.js")
+    assert "put('trAlerts', alerts.map((t) => `<div>${esc(t)}</div>`).join('')" in js
+    assert 'id="trResume"' in js and "apiWrite('POST', '/api/trading/resume'" in js
+    assert 'id="trCancelAll"' in js and "apiWrite('POST', '/api/trading/cancel-all'" in js
+    assert "if (!confirm(`Cancel all ${e.target.dataset.count} working orders Liminal placed on this account?" in js
+    assert "data-change=" in js and "apiWrite('POST', '/api/trading/modify'" in js and "ref: o.ref" in js
+    assert "Limits in use: ${lim.maxQty} shares" in js and "filled${o.remaining != null" in js
