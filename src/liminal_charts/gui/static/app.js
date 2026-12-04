@@ -2681,13 +2681,25 @@ function openSymbolDialog() {
   loadSymbols().then(() => { if (dlg.open) renderSymbolList($('symbolSearch').value); }).catch(() => {});
 }
 
-// Directory scopes: every Nasdaq/NYSE listing and futures product as placeholders (no market
-// data unless added to the watchlist). Without a search the 300 biggest are shown.
+// Directory scopes: every listing on every exchange the directory holds (Nasdaq and NYSE, and abroad
+// B3's and TWSE's: PETR4.SA, 2330.TW) and every futures product as placeholders (no market data unless
+// added to the watchlist). Without a search the 300 biggest are shown.
 state.switcherScope = prefs.get('switcherScope', 'watch');
 let directory = { items: [], at: 0 };
 async function loadDirectory() {
   if (Date.now() - directory.at < 600000) return;
   directory = { items: (await api('/api/directory')).items, at: Date.now() };
+  // the Listings tab names every exchange it holds
+  const names = [...new Set(directory.items.filter((r) => r.kind === 'stock' && r.exchange).map((r) => exchangeLabel(r.exchange, r.exchangeName)))];
+  const tab = $('scopeTabs').querySelector('[data-scope="stocks"]');
+  if (tab && names.length) tab.title = `Every listing in the directory: ${names.join(', ')}`;
+}
+
+// An exchange's name in the switcher: the maps' own (Nasdaq, NYSE ...), else the directory's (the
+// server's mic_names: B3, Taiwan Stock Exchange), else its MIC.
+function exchangeLabel(mic, named) {
+  const n = window.MarketMap.exchangeName(mic);
+  return n !== mic ? n : named || mic;
 }
 
 function renderDirectoryList(query) {
@@ -2695,11 +2707,15 @@ function renderDirectoryList(query) {
   const list = $('symbolList');
   const kind = state.switcherScope === 'futures' ? 'future' : 'stock';
   const q = query.trim().toLowerCase();
-  let rows = directory.items.filter((r) => r.kind === kind
-    && (!q || [r.ticker, r.name, r.exchange, r.type].some((v) => v && String(v).toLowerCase().includes(q))));
+  // stocks: the map's exchange chips over every exchange the directory holds, one of them or all
+  const every = directory.items.filter((r) => r.kind === kind);
+  const chosen = kind === 'stock' && every.some((r) => (r.exchange || '') === state.mapExchange) ? state.mapExchange : 'all';
+  const bar = kind === 'stock' ? mapBar(every, { key: 'mapExchange', plain: true }) : '';
+  let rows = every.filter((r) => (chosen === 'all' || (r.exchange || '') === chosen)
+    && (!q || [r.ticker, r.name, r.exchange, r.exchangeName, r.type].some((v) => v && String(v).toLowerCase().includes(q))));
   if (!directory.at) { list.innerHTML = '<div class="empty">Loading the directory…</div>'; return; }
   if (!rows.length) {
-    list.innerHTML = `<div class="empty">${directory.items.length ? 'No listings match.' : 'The directory arrives with the fetcher\u2019s next sync (about 10 requests, weekly).'}</div>`;
+    list.innerHTML = `${bar}<div class="empty">${directory.items.length ? 'No listings match.' : 'The directory arrives with the fetcher\u2019s next sync (about 10 requests, weekly).'}</div>`;
     return;
   }
   const key = state.switcherSort;
@@ -2708,7 +2724,9 @@ function renderDirectoryList(query) {
   if (key === 'dv-asc') rows = [...rows.filter((r) => r.dollarVolume != null), ...rows.filter((r) => r.dollarVolume == null)];
   const total = rows.length;
   rows = rows.slice(0, q ? 600 : 300);
-  list.innerHTML = `<h4>${kind === 'future' ? 'Futures products' : 'Nasdaq & NYSE'} <span class="p-muted">${total.toLocaleString()}${total > rows.length ? ` · showing ${rows.length}, search for more` : ''}</span></h4>
+  const heading = kind === 'future' ? 'Futures products' : chosen === 'all' ? 'All exchanges'
+    : exchangeLabel(chosen, rows[0].exchangeName);
+  list.innerHTML = `${bar}<h4>${e(heading)} <span class="p-muted">${total.toLocaleString()}${total > rows.length ? ` · showing ${rows.length}, search for more` : ''}</span></h4>
     <div class="tiles-grid">${rows.map((r) => `
       <div class="tile-btn dir${r.watched ? ' watched' : ''}" role="option" tabindex="0" data-ticker="${e(r.ticker)}" data-watched="${r.watched ? 1 : 0}"
            title="${e(r.name || r.ticker)}${r.exchange ? ` · ${e(r.exchangeName || r.exchange)}` : ''}${r.type ? ` · ${e(r.type)}` : ''}">
@@ -2739,10 +2757,20 @@ state.futuresPriced = prefs.get('futuresPriced', true);
 const UNCLASSIFIED = 'Not classified yet';
 
 // The bar over a map: its exchanges (with how many each holds), the size measure, the list shown.
-function mapBar(items, { key, sizes = false, lists = false, priced = null }) {
+// An exchange abroad with nothing sized here (B3, TWSE: no market cap or dollar volume) is one of `listed`,
+// shown as a list; `plain`, the Tiles view's chips, each an exchange alone.
+function mapBar(items, { key, sizes = false, lists = false, priced = null, listed = null, plain = false }) {
   const { esc: e } = window.LiminalIcons;
-  const counts = new Map();
-  for (const s of items) counts.set(s.exchange || '', (counts.get(s.exchange || '') || 0) + 1);
+  const counts = new Map(), named = new Map();
+  for (const s of items) {
+    counts.set(s.exchange || '', (counts.get(s.exchange || '') || 0) + 1);
+    if (s.exchangeName) named.set(s.exchange || '', s.exchangeName);
+  }
+  const exchangeChip = (mic, n) => {
+    const name = mic ? exchangeLabel(mic, named.get(mic)) : window.MarketMap.exchangeName(mic);
+    return chip(mic, name, n, plain ? `${name} alone` : listed?.has(mic) ? `${name} alone, as a list: no market cap or dollar volume here yet`
+      : `${name} alone, by sector`);
+  };
   const chosen = counts.has(state[key]) ? state[key] : 'all';
   const chip = (value, text, n, title = '') => `<button type="button" class="map-chip${chosen === value ? ' active' : ''}"
       data-map-exchange="${e(value)}" data-key="${key}"${title ? ` title="${e(title)}"` : ''}>${e(text)} <span class="p-muted">${n.toLocaleString()}</span></button>`;
@@ -2750,7 +2778,7 @@ function mapBar(items, { key, sizes = false, lists = false, priced = null }) {
   const names = lists ? window.Watchlist?.lists?.() || [] : [];
   return `<div class="map-bar" role="toolbar" aria-label="Map choices">
     <span class="map-group">${chip('all', 'All exchanges', items.length, 'Every exchange, each divided into its sectors')}${exchanges.length > 1
-      ? exchanges.map(([mic, n]) => chip(mic, window.MarketMap.exchangeName(mic), n, `${window.MarketMap.exchangeName(mic)} alone, by sector`)).join('') : ''}</span>
+      ? exchanges.map(([mic, n]) => exchangeChip(mic, n)).join('') : ''}</span>
     ${sizes ? `<span class="map-group"><span class="p-muted small">Size</span>${[['cap', 'Market cap', 'Companies with reference data, by market cap'],
       ['volume', 'Dollar volume', 'Every stock that traded, by its average daily dollar volume']].map(([k, t, title]) =>
       `<button type="button" class="map-chip${state.mapSize === k ? ' active' : ''}" data-map-size="${k}" title="${title}">${t}</button>`).join('')}</span>` : ''}
@@ -2808,7 +2836,7 @@ function renderMapList(query) {
     industry: s.industry, marketCap: s.marketCap,
     changePct: s.changePct ?? s.market?.changePct ?? null, close: s.close ?? s.market?.close ?? null, icon: s.icon,
     asset: s.asset || (s.kind === 'future' ? 'future' : 'stock'), dollarVolume: s.dollarVolume ?? s.market?.dollarVolume ?? null,
-    exchange: s.exchange, watched: dir ? s.watched : true });
+    exchange: s.exchange, exchangeName: s.exchangeName, watched: dir ? s.watched : true });
   // the Watchlist tab maps every collected symbol, or one of the watchlists
   const named = !dir && state.mapList ? (window.Watchlist?.lists?.() || []).find((l) => l.name === state.mapList) : null;
   const inList = named ? new Set(named.tickers) : null;
@@ -2820,7 +2848,12 @@ function renderMapList(query) {
   // beside the map: indices, currencies and crypto (futures have the Futures tab's map; a list's own, here)
   const everyOther = dir ? [] : state.symbols.filter((s) => s.asset !== 'stock' && (s.asset !== 'future' || inList))
     .filter(listed).map(toItem);
-  const unclassified = source.length - candidates.length;
+  // the Listings tab's exchanges with nothing sized here (abroad: B3, TWSE, no market cap or dollar volume
+  // yet): a chip each beside the map's, a list when picked; the US map is drawn as before
+  const sizedOn = new Set(candidates.map((s) => s.exchange || ''));
+  const apartItems = dir ? source.filter((s) => !sizedOn.has(s.exchange || '')).map(toItem) : [];
+  const apart = new Set(apartItems.map((s) => s.exchange || ''));
+  const unclassified = source.length - candidates.length - apartItems.length;
   // A search: the matches as tiles of their own (those off the map too: no reference data yet), and
   // the map drawn again with only the companies that match, large enough to read (it dimmed the rest).
   const hits = q ? rankedMatches(source.map(toItem).concat(everyOther), q) : [];
@@ -2839,13 +2872,31 @@ function renderMapList(query) {
   const hitsHtml = !q ? '' : hits.length
     ? `<h4>Matches <span class="p-muted">${hits.length.toLocaleString()}${hits.length > MAP_HITS ? ` · the first ${MAP_HITS}` : ''} · Enter opens the first</span></h4>
        <div class="tiles-grid map-hits">${hits.slice(0, MAP_HITS).map(hitHtml).join('')}</div>`
-    : `<div class="empty">Nothing matches “${e(query.trim())}”${dir ? '' : ': try Nasdaq & NYSE for every listing'}.</div>`;
-  list.innerHTML = `${mapBar(candidates, { key: 'mapExchange', sizes: true, lists: !dir })}${hitsHtml}${q && !mapped.length ? '' : `${q ? '<h4>On the market map</h4>' : ''}<div id="marketMap" class="market-map${q ? ' searched' : ''}" role="listbox" aria-label="Market map"></div>`}
+    : `<div class="empty">Nothing matches “${e(query.trim())}”${dir ? '' : ': try Listings for every listing on every exchange'}.</div>`;
+  const bar = mapBar(candidates.concat(apartItems), { key: 'mapExchange', sizes: true, lists: !dir, listed: apart });
+  if (apart.has(state.mapExchange)) {  // an exchange with nothing sized: its listings as a list, A to Z, picked as a match is
+    const rows = apartItems.filter((s) => (s.exchange || '') === state.mapExchange);
+    const found = q ? rankedMatches(rows, q) : rows.sort((a, b) => a.ticker.localeCompare(b.ticker));
+    const shown = found.slice(0, q ? 600 : 300);
+    const name = exchangeLabel(state.mapExchange, rows[0]?.exchangeName);
+    list.innerHTML = `${bar}${found.length
+      ? `<h4>${e(name)} <span class="p-muted">${found.length.toLocaleString()}${found.length > shown.length ? ` · showing ${shown.length}, search for more` : ''} · Enter opens the first</span></h4>
+         <div class="tiles-grid map-hits">${shown.map(hitHtml).join('')}</div>`
+      : `<div class="empty">Nothing on ${e(name)} matches “${e(query.trim())}”: All exchanges searches every one.</div>`}
+      <div class="map-foot">
+        <span class="p-muted small">${rows.length.toLocaleString()} listings on ${e(name)}, as a list: no market cap or dollar volume here yet</span>
+        <span id="mapPick" class="map-pick" ${mapPick ? '' : 'hidden'}></span>
+      </div>`;
+    renderMapPick();
+    return;
+  }
+  list.innerHTML = `${bar}${hitsHtml}${q && !mapped.length ? '' : `${q ? '<h4>On the market map</h4>' : ''}<div id="marketMap" class="market-map${q ? ' searched' : ''}" role="listbox" aria-label="Market map"></div>`}
     ${others.length ? `<h4>${inList ? 'Indices, futures, forex and crypto' : 'Indices, forex and crypto <span class="p-muted">· futures: the Futures tab</span>'}</h4><div id="marketStrip" class="market-map strip"></div>` : ''}
     <div class="map-foot">
       <span class="map-legend">${[-3, -2, -1, 0, 1, 2, 3].map((p) => `<span style="background:${window.MarketMap.changeColor(p)}">${p > 0 ? '+' : ''}${p}%</span>`).join('')}</span>
       <span class="p-muted small">${mapped.length.toLocaleString()} ${q ? `of ${everyMapped.length.toLocaleString()} ` : ''}${byVolume ? 'stocks by dollar volume' : 'companies by market cap'} · colour: last session's change${unclassified > 0
-        ? ` · ${unclassified.toLocaleString()} ${dir ? 'listings' : 'symbols'} ${byVolume ? 'with no trading here yet' : 'without reference data yet (Dollar volume shows them)'}` : ''}</span>
+        ? ` · ${unclassified.toLocaleString()} ${dir ? 'listings' : 'symbols'} ${byVolume ? 'with no trading here yet' : 'without reference data yet (Dollar volume shows them)'}` : ''}${apart.size
+        ? ` · ${apartItems.length.toLocaleString()} on ${e([...apart].map((mic) => exchangeLabel(mic, apartItems.find((s) => (s.exchange || '') === mic)?.exchangeName)).join(', '))}: a list each (their chips)` : ''}</span>
       <span id="mapPick" class="map-pick" ${mapPick ? '' : 'hidden'}></span>
     </div>`;
   if (!dir && !source.length && !everyOther.length) {

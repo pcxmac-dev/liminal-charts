@@ -165,3 +165,31 @@ def test_the_futures_map_dates_a_front_behind_and_an_empty_watchlist_says_so():
     assert "if (e.target.closest('#watchPick')) {" in wl and "return $('symbolBtn').click();" in wl
     css = (STATIC / "style.css").read_text(encoding="utf-8")
     assert ".w-map-empty {" in css and ".w-map-empty button {" in css
+
+
+def test_the_listings_tab_covers_every_exchange_and_lists_those_without_sizes():
+    """Charts 0.2.26: the switcher's directory tab is Listings, every exchange the directory holds (B3, TWSE abroad
+    beside Nasdaq and NYSE), a chip each named by the directory (mic_names) where the map has no name of its own; an
+    exchange with nothing sized here is a list of the same match buttons (a pick, then + Watch, as a US listing's),
+    and the US map is drawn as before. The page itself is run in headless Edge on stand-ins (typing PETR4, Enter)."""
+    app = _js("app.js")
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '<button type="button" data-scope="stocks" role="tab" title="Every listing in the directory, on every exchange">Listings</button>' in html
+    assert "Nasdaq &amp; NYSE" not in html and "Nasdaq & NYSE" not in app
+    label = _function(app, "exchangeLabel")
+    assert "return n !== mic ? n : named || mic;" in label
+    bar = _function(app, "mapBar")
+    assert "if (s.exchangeName) named.set(s.exchange || '', s.exchangeName);" in bar
+    assert "exchanges.map(([mic, n]) => exchangeChip(mic, n))" in bar
+    maps = _function(app, "renderMapList")
+    assert "exchange: s.exchange, exchangeName: s.exchangeName, watched: dir ? s.watched : true" in maps
+    assert "const apartItems = dir ? source.filter((s) => !sizedOn.has(s.exchange || '')).map(toItem) : [];" in maps
+    assert "mapBar(candidates.concat(apartItems), { key: 'mapExchange', sizes: true, lists: !dir, listed: apart })" in maps
+    assert maps.index("if (apart.has(state.mapExchange)) {") < maps.index("window.MarketMap.render(map")  # a list, no map
+    assert "shown.map(hitHtml)" in maps and '<span id="mapPick" class="map-pick"' in maps
+    assert "try Listings for every listing on every exchange" in maps
+    tiles = _function(app, "renderDirectoryList")
+    assert "mapBar(every, { key: 'mapExchange', plain: true })" in tiles
+    assert "[r.ticker, r.name, r.exchange, r.exchangeName, r.type]" in tiles
+    load = _function(app, "loadDirectory")
+    assert "tab.title = `Every listing in the directory: ${names.join(', ')}`" in load

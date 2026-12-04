@@ -1578,6 +1578,41 @@ replaces it; a plugin without `scan_keeps` (Alpaca, Tiingo, J-Quants) carries no
   keeps advanced (no 5-a-minute window for futures), then a scan finding starter replaces it; fails with the carry
   undone. Alpaca's scan naming no plan after one that did keeps none.
 
+### The switcher's Listings tab: every exchange, abroad too (0.2.26, 2026-12-03)
+
+On the live app B3's 1,167 listings (MIC BVMF, PETR4.SA "PETROBRAS PN N2") and TWSE's 1,395 (XTAI, 2330.TW) were in
+the directory (`Store.directory()`, `/api/directory` with each one's `exchangeName` from `mic_names`), but the symbol
+switcher offered no way to them that a person would take: its directory tab was called "Nasdaq & NYSE", the
+Watchlist tab's search said "try Nasdaq & NYSE for every listing", and the map bar's chips were the exchanges with a
+listing sized on the map only (market cap or dollar volume), which no listing abroad has. A search in that tab did
+find them (the stand-in run on 0.2.25 lists PETR4.SA first); nothing said so. Logs and screenshots:
+Desktop/planning/logs/2026-12-03/switcher-abroad.
+
+- **The tab is Listings** (index.html), its title naming every exchange the directory holds once it is read
+  (`loadDirectory`: "Every listing in the directory: Nasdaq, NYSE, ..., B3, Taiwan Stock Exchange"). The Watchlist
+  tab's search says "try Listings for every listing on every exchange".
+- **A chip per exchange present** (`mapBar`): an exchange is named by the map's own names (Nasdaq, NYSE, NYSE
+  American ...), else by the directory's (`exchangeLabel`: the server's `mic_names`, "B3", "Taiwan Stock
+  Exchange"), else its MIC. The Tiles view has the same chips (`renderDirectoryList`, one exchange or all, headed
+  "All exchanges" as its chip or the exchange's name; its search reads the exchange's name too).
+- **An exchange with nothing sized here is a list** (`renderMapList`: `apartItems`, `apart`): its chip says "as a
+  list: no market cap or dollar volume here yet", and picked, its listings A to Z (300, a search for more) are the
+  same match buttons as a search's (`hitHtml`): one collected opens, one not collected is picked with + Watch
+  (`/api/watch`: PETR4.SA goes on B3 alone, `ChartApp.watch`), Enter takes the first. The US map is drawn as before
+  from the sized listings (`candidates`, `mapLevels`), its foot naming the exchanges listed apart. A US exchange
+  with nothing sized in the size chosen is listed the same way rather than left without a chip.
+- No new script (D5): app.js and index.html only; no new style (the map bar's chips, the match buttons, the pick
+  line). The server is unchanged: the directory API already carried every exchange.
+- **Tests**: tests/test_directory.py (the directory API holds BVMF and XTAI rows with `exchangeName` "B3" and
+  "Taiwan Stock Exchange", unsized, PETR4.SA not collected, a watched one collected, the US as before; a guard: it
+  passes on 0.2.25 too) and tests/test_heatmaps.py (the page's text: the tab, the chips' names, the list apart, the
+  hint; fails with the page change undone). The page itself on a stand-in in headless Edge over pipes (file://, no
+  port, the live directory's listings read read-only): Listings shows a chip for every exchange (B3 1,167, Taiwan
+  Stock Exchange 1,395), typing "PETR4" lists PETR4.SA first, Enter picks it with + Watch, + Watch posts
+  /api/watch?ticker=PETR4.SA, Enter then opens it; B3's chip lists its listings A to Z with no map; 2330 on
+  Taiwan's lists 2330.TW; the Tiles view and the Futures and Watchlist tabs as said: 38 of 38. On 0.2.25's page
+  the same run fails 8 (the tab, the chips, the foot; B3's chip absent).
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

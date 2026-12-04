@@ -174,3 +174,29 @@ def test_a_new_logo_link_is_fetched_again(store):
     assert store.icon_link_changes("fake") == ["AAPL"]
     assert collector.fetch_icon(src, store, "AAPL", log=lambda m: None) is True
     assert len(src.icons_asked) == asked + 1 and store.icon_link_changes("fake") == []
+
+
+def test_the_directory_api_holds_the_listings_abroad_named_by_their_exchange(store):
+    """The symbol switcher's Listings tab searches every listing the directory holds (charts 0.2.26: B3's 1,167
+    were in it, PETR4.SA among them, but the tab said Nasdaq & NYSE and gave them no chip). The API gives each
+    listing abroad with its exchange's name (mic_names: B3, Taiwan Stock Exchange), not collected, unsized (no
+    market cap or dollar volume: the page lists them), beside the US listings as before."""
+    from liminal_charts.gui.server import ChartApp
+
+    collector.refresh_directory(DirSource(), store, TODAY, log=lambda m: None)
+    _snapshot(store)
+    store.update_directory("b3", "stock", [
+        {"ticker": "PETR4.SA", "name": "PETROBRAS PN N2", "exchange": "BVMF", "type": "CS", "kind": "stock"},
+        {"ticker": "VALE3.SA", "name": "VALE ON NM", "exchange": "BVMF", "type": "CS", "kind": "stock"}], TODAY)
+    store.update_directory("twse", "stock", [
+        {"ticker": "2330.TW", "name": "台積電", "exchange": "XTAI", "type": "CS", "kind": "stock"}], TODAY)
+    store.watch("b3", ["VALE3.SA"], "day")
+    items = {x["ticker"]: x for x in ChartApp(store).directory()["items"]}
+    petr = items["PETR4.SA"]
+    assert (petr["kind"], petr["exchange"], petr["exchangeName"], petr["name"], petr["type"]) \
+        == ("stock", "BVMF", "B3", "PETROBRAS PN N2", "CS")
+    assert petr["watched"] is False and items["VALE3.SA"]["watched"] is True
+    assert petr["dollarVolume"] is None and petr["marketCap"] is None and petr["close"] is None
+    assert (items["2330.TW"]["exchange"], items["2330.TW"]["exchangeName"]) == ("XTAI", "Taiwan Stock Exchange")
+    assert {x["exchange"] for x in items.values() if x["kind"] == "stock"} == {"XNAS", "XNYS", "XASE", "ARCX", "BVMF", "XTAI"}
+    assert items["AAPL"]["exchangeName"] == "Nasdaq" and items["AAPL"]["dollarVolume"] == 200 * 50e6  # the US as before
