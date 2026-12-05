@@ -5,7 +5,8 @@ logbook.recent, read only), and shown only to the login's admin, its secret user
 reads logs). Until 0.2.35 they came inside /api/activity and /api/plugin-fetching, to anyone signed in; now
 `GET /api/log-lines` answers them, at the server whose login the page is signed in to: the front (the charts' login),
 or the integrator's own page (its login). The data API behind the front cannot tell who is at the front's page (the
-session stays at the front): it answers no lines for it."""
+session stays at the front): it answers no lines for it. `?for=activity` has no page yet (activity.js never showed the
+tail): kept for D24's log page (Q10: no web page for logs until then)."""
 from __future__ import annotations
 
 from http import HTTPStatus

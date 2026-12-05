@@ -12,6 +12,8 @@ Who each is, by D23's source table:
   line of that process names the host, whatever step writes it;
 - every other command line (sync, scan, derive, history, gov, ...): app-charts, kind command, the command in the
   records' `command` field, and a step that names itself (`gov`, `datasets`, `live`, as 0.2.34's lines did) by its own;
+  so `fields.command` may hold a step's word (`gov`, `pruned`: liminal-libs' source_of) while the process file's
+  header names the command line (`sync`): the step's own, kept as 0.2.34's lines named it (the T42 review's n8);
 - `fetcher` and `service` are liminal-integrator's command lines, which name themselves (its Terminals).
 
 The process's Terminal is started as soon as the arguments are read (`start`), before the settings, so a failure there
@@ -24,6 +26,7 @@ error, error with its traceback); every other line stays info, as `log("text")` 
 guessed from the words)."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from liminal_libs import logbook, logs
@@ -85,12 +88,21 @@ def start(args):
     return logbook.frame(ident.source, ident.kind, None, fields=ident.fields or None)
 
 
-def kept(log, level: str, text: str) -> None:
-    """`text` kept as one record of `log` (an emitter) at `level`, never printed: what the command line prints for the
-    person already says it. Nothing when `log` is not an emitter. Never raises."""
-    record = getattr(log, "record", None)
-    if callable(record):
-        record(level, text)
+def failed(log, text: str) -> None:
+    """A failure of the command line's own (its settings, bars-only ticks, a link: `main`) said once: printed on stderr
+    for the person, and kept as one `error` record of `log` (the command's Terminal's emitter) that the log thread
+    never prints again (the T42 review's m1: the print and the record each reached a console, and a windowless
+    process, whose stderr the Terminal's bridge takes as records, kept two). The print is the emitter's own copy
+    (`echoing`: the bridge leaves it out); the record is marked as echoed. When `log` is no emitter (the integrator's
+    own command lines start no Terminal here), the text is printed alone, as before 0.2.35."""
+    if not getattr(log, "liminal_emitter", False):
+        print(text, file=sys.stderr)
+        return
+    from liminal_libs.logbook.emitter import echoing
+
+    with echoing():
+        print(text, file=sys.stderr)
+    log.with_extras(echoed=True).record("error", text)
 
 
 def say(log, level: str, text: str, **fields) -> None:

@@ -68,8 +68,8 @@ def find(app, body: dict, login=None) -> dict:
 
 
 def _log(app):
-    """The log an import's lines go to: the app's own (the integrator's Logger: liminal.log, stamped), never stdout,
-    which the service or the keeper sends nowhere."""
+    """The log an import's lines go to: the app's own (the frame's emitter: its process's Terminal, D23), never
+    stdout, which the service or the keeper sends nowhere."""
     return getattr(getattr(app, "frame", None), "log", None) or print
 
 

@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
-from liminal_libs import analysis, charts, collector, config
+from liminal_libs import analysis, charts, collector, config, logbook
 from liminal_libs.config import ConfigError, Settings, load_settings
 from liminal_libs.storage.common import Behind
 from liminal_libs.storage.link import LinkError
@@ -153,7 +153,8 @@ def _host_source(name: str) -> str:
 
 
 @contextmanager
-def api_run(args, settings: Settings, command: str, lock: bool = True) -> Iterator[tuple[DataSource, Store, Logger]]:
+def api_run(args, settings: Settings, command: str,
+            lock: bool = True) -> Iterator[tuple[DataSource, Store, logbook.Emitter]]:
     """Open the store, take the lock, build a source with a hard request cap, and audit the run.
     Without `lock` (a capability scan: a few requests) it runs beside a sync: the rate windows and
     the daily caps are the machine's, held for every process alike."""
@@ -206,7 +207,12 @@ def api_run(args, settings: Settings, command: str, lock: bool = True) -> Iterat
             f"rate={settings.tier.requests_per_minute or 'unlimited'}/min cap={budget} requests")
         status, message = "ok", ""
         try:
-            yield source, store, log
+            # what the feed's plugin writes through the current emitter (liminal-libs' CURRENT) is its own,
+            # plugin-<feed>, as an app's attached plugin's is; this process's own lines stay its source's (D23 §7's T42
+            # check: a sync pass under host-feed-<feed> and plugin-<feed>; the T42 review's m4)
+            with logbook.use(logbook.emitter_for(f"plugin-{args.source}", kind="plugin",
+                                                 app=getattr(log, "app", None) or getattr(log, "source", None))):
+                yield source, store, log
         except collector.StopRun as e:
             status, message = "stopped", str(e)
             terminal.say(log, "warn", f"stopped: {e}")
@@ -2368,15 +2374,12 @@ def main(argv: list[str] | None = None) -> int:
 
         set_tick_access(not settings.bars_only)  # bars-only: no store this command opens reads ticks
         return args.func(args, settings)
-    except ConfigError as e:
-        print(f"config error: {e}", file=sys.stderr)
-        terminal.kept(term, "error", f"config error: {e}")  # (printed for the person already: kept, not echoed)
+    except ConfigError as e:  # (each said once: printed for the person, one error record: terminal.failed)
+        terminal.failed(term, f"config error: {e}")
         return 2
     except TicksBlocked as e:
-        print(str(e), file=sys.stderr)
-        terminal.kept(term, "error", str(e))
+        terminal.failed(term, str(e))
         return 2
     except (Behind, LinkError) as e:  # a database on another system's drive that this software is ahead of (said,
-        print(str(e), file=sys.stderr)  # not altered), or one whose own system cannot be reached to open it
-        terminal.kept(term, "error", str(e))
+        terminal.failed(term, str(e))  # not altered), or one whose own system cannot be reached to open it
         return 2

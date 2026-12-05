@@ -1851,9 +1851,11 @@ liminal-libs 1.117.0 (its floor now: `logbook.recent.lines_of`, `logs.own_file`,
   on (the integrator's data API cannot tell who is at the front's page), and the integrator's own page answers its
   own login's admin; anyone else is refused (403) and the page says the log is the admin's. The lines
   (`activity.panel_lines`) are the records of `PANEL_SOURCES` (the charts', the integrator's and every host's:
-  never another app's), read from this system's own log folder by their sources (only those folders are listed, and
-  a read is bounded), after the old text file's last lines. A plugin's are its own sources' records (`plugin-NAME`,
-  its feeds' `plugin-FEED` and `host-feed-FEED`) and the lines naming it (`queue.plugin_lines`).
+  never another app's), read from this system's own log folder by their sources (only those folders are listed,
+  each folder's newest 256 files kept between reads: a poll stats a folder and its kept files, liminal-libs'
+  `recent._newest_in`), of this database's processes alone (those naming an old file in its logs/ folder), after the
+  old text file's last lines. A plugin's are its own sources' records (`plugin-NAME`, its feeds' `plugin-FEED` and
+  `host-feed-FEED`) and the lines naming it (`queue.plugin_lines`).
 - **The Linux suite's panels no longer freeze** (the T37 review's L12): inside WSL on Windows' data they read Windows'
   liminal.log, frozen since T37, and looked for the records of the processes naming it, while Linux's named
   liminal-linux.log. Read by source from Linux's own folder (`~/liminal/log`), after Linux's own old file, they show
@@ -1869,6 +1871,25 @@ lines itself; the integrator's page to its own admin alone; the page asking them
 tests/conftest.py (`own_log` moved here; no `install_logs` stand-in), test_review_fixes.py, test_activity.py,
 test_manual_downloads.py, and six tests that stood in for `cli.Logger` now stand in for `cli._log`. Each change fails
 its test with it undone (Desktop/planning/logs/2026-12-05/t42/undo.log).
+
+The T42 review's fixes (Desktop/planning/logs/2026-12-05/t42/review.md; still 0.2.35, on liminal-libs 1.117.0 as
+amended; the checks in fix-undo.log and fix-undo-ubuntu.log beside it):
+
+- **M1, the listing (liminal-libs):** the panels' read listed and sorted every file of the hosts' folders (some 290 a
+  day until T44 moves taken files away) at every poll; each folder's newest 256 are now kept as the listing goes and
+  the listing kept up to 60 s, listed again at once when a process starts in the folder.
+- **m1, m2:** `main`'s own failures (a configuration error, bars-only ticks, a database behind, the link) are said
+  once (`terminal.failed`): printed on stderr for the person, kept as one error record never echoed to a console
+  again; in a windowless process the print is left out of the bridge's records, so one record, not an info and an
+  error. Each of the four has its test.
+- **m3:** several integrators on their own databases share one log folder; a database's panels show its own
+  processes alone (`legacy_dir`: those naming an old file in its logs/ folder), as 0.2.34's did.
+- **m4:** in a feed's run (`api_run`) what its plugin writes through the current emitter is `plugin-<feed>`'s, its app
+  the host's (`logbook.use`), so a sync pass is under `host-feed-<feed>` and `plugin-<feed>` (D23 §7's T42 check).
+- **Nits:** a broker plug-in that does not end cleanly is a warning (n7); the activity's kept answer is keyed by the
+  open symbol alone (n6: `lines` no longer in it); stale words about the Logger (n5); `fields.command` may hold a
+  step's word (n8, terminal.py); `?for=activity` kept for D24's log page (n4, logpanel.py); tests for the front's
+  default log and the other system's old file named (n10); the pyproject floor note wrapped (n11).
 
 ## State (2026-10-24)
 

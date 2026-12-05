@@ -1,7 +1,7 @@
 """The library's log helpers of 1.115.0 (stamped lines, timed steps), with stand-ins when the liminal-libs loaded is
-older: the app then starts and logs as before, its steps untimed, rather than failing at import (the floor in
-pyproject.toml says which library it wants). 0.2.35 (D23 T42): no install_logs (each process's Terminal installs its
-bridges as it starts: terminal.py)."""
+older. 0.2.35 (D23 T42): no install_logs (each process's Terminal installs its bridges as it starts: terminal.py),
+which imports liminal-libs' logbook (1.116.0 or later): the app no longer starts on a library before that; the floor
+in pyproject.toml (1.117.0) is the one it wants."""
 from __future__ import annotations
 
 from contextlib import nullcontext

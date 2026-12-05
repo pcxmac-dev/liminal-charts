@@ -10,6 +10,7 @@ import http.client
 import io
 import json
 import signal
+import sys
 from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
@@ -91,17 +92,89 @@ def test_say_hands_a_plain_callable_the_text_alone():
     assert got == ["a line"]
 
 
-def test_the_command_line_starts_its_terminal_before_its_settings(own_log, monkeypatch, capsys):
-    """A failure before the settings is a record too (kept once, never printed twice)."""
-    def bad():
-        raise ConfigError("LIMINAL_DB is not a path")
+class _Tty(io.StringIO):
+    """A person's console (the Terminal echoes its records to a stdout that is a terminal when it starts)."""
 
-    monkeypatch.setattr(cli, "load_settings", bad)
+    def isatty(self) -> bool:
+        return True
+
+
+def _main_failures():
+    from liminal_libs.storage.common import Behind
+    from liminal_libs.storage.feeds import TicksBlocked
+    from liminal_libs.storage.link import LinkError
+
+    return [(ConfigError("LIMINAL_DB is not a path"), "config error: LIMINAL_DB is not a path"),
+            (TicksBlocked("bars-only: this process opens no tick file"), "bars-only: this process opens no tick file"),
+            (Behind("the database is behind this software: brought up to date on its own system"),
+             "the database is behind this software: brought up to date on its own system"),
+            (LinkError("the link to the data's system is down"), "the link to the data's system is down")]
+
+
+@pytest.mark.parametrize("raised,said", _main_failures(), ids=["config", "ticks", "behind", "link"])
+def test_the_command_line_starts_its_terminal_before_its_settings(own_log, monkeypatch, raised, said):
+    """A failure before or at the settings (each of main's: the configuration, bars-only ticks, a database behind, the
+    link) is a record too: printed once on stderr for the person, kept as one error record, and never echoed again to
+    a person's console (the T42 review's m1 and m2)."""
+    tty, err = _Tty(), io.StringIO()
+    monkeypatch.setattr(sys, "stdout", tty)
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setattr(cli, "load_settings", lambda: (_ for _ in ()).throw(raised))
     assert cli.main(["status"]) == 2
-    assert capsys.readouterr().err.count("LIMINAL_DB is not a path") == 1
-    rec = [r for r in _recs(own_log) if r["level"] == "error"]
-    assert [(r["source"], r["msg"], r.get("fields")) for r in rec] == [
-        ("app-charts", "config error: LIMINAL_DB is not a path", {"command": "status"})]
+    rec = [r for r in _recs(own_log) if said in r.get("msg", "")]
+    logbook.terminal_end()
+    assert err.getvalue().count(said) == 1 and said not in tty.getvalue()
+    assert [(r["source"], r["level"], r["msg"], r.get("fields")) for r in rec] == [
+        ("app-charts", "error", said, {"command": "status"})]
+
+
+def test_a_windowless_command_lines_failure_is_one_record(own_log, monkeypatch):
+    """A host the fetcher starts has no stdout or stderr (pythonw): the Terminal's bridge takes what it prints as
+    records, so main's own print of its failure is left out there and its one record is the error (m1: two before,
+    an info and an error)."""
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(cli, "load_settings", lambda: (_ for _ in ()).throw(ConfigError("LIMINAL_DB is not a path")))
+    assert cli.main(["host", "feed-massive"]) == 2
+    rec = [r for r in _recs(own_log) if "LIMINAL_DB" in r.get("msg", "")]
+    logbook.terminal_end()
+    assert [(r["source"], r["level"], r["msg"]) for r in rec] == [
+        ("host-feed-massive", "error", "config error: LIMINAL_DB is not a path")]
+
+
+def test_a_feeds_plugin_writes_its_own_records_in_its_run(db, own_log, monkeypatch):
+    """D23 §7's T42 check (the T42 review's m4): in a feed's run what its plugin writes through the current emitter
+    is plugin-<feed>'s, its app the host's; the host's own lines stay the host's, and after the run the current
+    emitter is the process's own again."""
+    from liminal_libs import killswitch
+    from liminal_libs.storage import link
+
+    settings = load_settings(env={"LIMINAL_DB": str(db), "MASSIVE_API_KEY": "k"}, env_file=None)
+    monkeypatch.setattr(link, "clock_off", lambda path: None)
+    monkeypatch.setattr(killswitch, "killed", lambda store, source, what: None)
+    monkeypatch.setattr(cli, "_PROCESS", ["host-feed-massive"])
+    fetched = SimpleNamespace(requests_made=0, fetch=lambda: logbook.CURRENT("massive: 3 bars fetched"))
+    monkeypatch.setattr(cli, "build_source", lambda name, s, request_budget: fetched)
+    with cli.api_run(Namespace(source="massive"), settings, "sync") as (source, _, log):
+        source.fetch()
+        log("sync massive: 3 rows saved")
+    logbook.CURRENT("after the run")
+    said = {r["msg"]: r for r in _recs(own_log)}
+    assert (said["massive: 3 bars fetched"]["source"], said["massive: 3 bars fetched"].get("app")) == (
+        "plugin-massive", "host-feed-massive")
+    assert said["sync massive: 3 rows saved"]["source"] == "host-feed-massive"
+    assert said["after the run"]["source"] == "host-feed-massive"
+
+
+def test_the_old_file_named_is_this_systems_own_beside_another_systems_data(tmp_path, own_log, monkeypatch):
+    """Inside WSL on Windows' data a process's header names logs/liminal-linux.log (the file its panels read after
+    the records), never Windows' liminal.log (the T42 review's n10)."""
+    monkeypatch.setattr(logs, "_another_systems", lambda path: True)
+    monkeypatch.setattr(logs, "_system", lambda: "linux")
+    terminal.log_for(tmp_path / "liminal.db", "sync")("a line")
+    logbook.flush(5.0)
+    named = {p for r in _rows(own_log) for p in (r.get("legacy") or [])}
+    assert named == {recent.key_of(tmp_path / "logs" / "liminal-linux.log")}
 
 
 # -- the failure lines, leveled (D23 §5.3: no level guessed from the words) --------------------------------------------
@@ -218,6 +291,28 @@ def test_a_host_asked_to_stop_before_it_served_says_so_as_a_warning(own_log, mon
     assert _until(lambda: ("warn", want) in _said(own_log)) and raised == []
 
 
+def test_the_fronts_own_log_is_its_terminals_when_it_is_given_none(db, own_log, monkeypatch):
+    """serve_front without a `log` writes the charts' Terminal's records (the T42 review's n10)."""
+    from liminal_libs.apps import PortTaken
+
+    monkeypatch.setattr(front_mod.web, "listening", lambda port: True)
+    with pytest.raises(PortTaken):
+        front_mod.serve_front(db, port=1, open_browser=False)
+    rec = [r for r in _recs(own_log) if r["msg"].startswith("front: port 1 is taken")]
+    assert [(r["source"], r["level"]) for r in rec] == [("app-charts", "error")]
+
+
+def test_a_broker_that_does_not_end_cleanly_is_a_warning(db, own_log):
+    """A failure line (D23 §5.3): a warning in the frame's log (the T42 review's n7)."""
+    with Store(db, check_same_thread=False) as store:
+        app = server.ChartApp(store, settings=load_settings(env={"LIMINAL_DB": str(db)}, env_file=None))
+        app.frame = SimpleNamespace(log=terminal.log_for(db, "charts"))
+        app._brokers = {"paper": SimpleNamespace(close=lambda: 1 / 0)}
+        app._close_stores()
+    said = [(lv, m) for lv, m in _said(own_log) if "broker" in m]
+    assert said == [("warn", "a broker plug-in did not end cleanly: ZeroDivisionError: division by zero")]
+
+
 def test_the_fronts_and_the_pages_failures_have_their_levels(db, own_log, monkeypatch):
     from liminal_libs import publications
     from liminal_libs.apps import PortTaken
@@ -269,11 +364,14 @@ def test_the_fronts_and_the_pages_failures_have_their_levels(db, own_log, monkey
 T0 = 1_764_900_000_000_000_000
 
 
-def _process(where: Path, source: str, pid: int, recs: list[tuple[str, int, str]], legacy=()) -> None:
-    """A process file of `source` under `where`, its records (source, seconds after T0, text)."""
+def _process(where: Path, source: str, pid: int, recs: list[tuple[str, int, str]], legacy=None) -> None:
+    """A process file of `source` under `where`, its records (source, seconds after T0, text), naming the old files
+    `legacy` (by default the test's database's, the `db` fixture's beside `own_log`: its process)."""
     path = where / source / f"{source}.20251205T000000Z-{pid}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    out = [json.dumps({"v": 1, "format": 1, "proc": {"pid": pid}, "sources": [source], "legacy": list(legacy)})]
+    named = [where.parent / "data" / "logs" / "liminal.log"] if legacy is None else legacy
+    out = [json.dumps({"v": 1, "format": 1, "proc": {"pid": pid}, "sources": [source],
+                       "legacy": [recent.key_of(p) for p in named]})]
     for n, (src, s, msg) in enumerate(recs, 1):
         rec = records.make(src, "info", msg, times={"t": T0 + s * 10**9, "tz": "+00:00", "mono": s})
         out.append(records.dumps({**rec, "seq": n}))
@@ -294,7 +392,8 @@ def test_the_linux_suites_panels_read_their_own_records_not_windows_old_file(db,
                                            "utf-8")
     _process(own_log, "host-feed-massive", 21, [("host-feed-massive", 1, "sync massive: 3 rows saved")],
              legacy=[str(old / "liminal-linux.log")])
-    _process(own_log, "app-integrator", 22, [("app-integrator", 2, "fetcher: a pass")])
+    _process(own_log, "app-integrator", 22, [("app-integrator", 2, "fetcher: a pass")],
+             legacy=[old / "liminal-linux.log"])
     _process(own_log, "app-platform", 23, [("app-platform", 3, "the platform's, not the panel's")])
     logbook.terminal_end()
     shown = [logs.parse(x).text for x in activity.panel_lines(db, 10)]
@@ -311,6 +410,20 @@ def test_a_plugins_lines_are_its_own_records_and_the_lines_naming_it(db, own_log
     assert shown == ["attached", "sync massive: 3 rows saved", "a pass begins"]
     with pytest.raises(LookupError):
         queue.plugin_lines(db, "no-such-plugin")
+
+
+def test_a_databases_panels_show_its_own_processes_alone(db, own_log, tmp_path):
+    """Several integrators, each on its own database, write one log folder: a database's panels show the processes
+    that name its old file, never another database's (the T42 review's m3; 0.2.34 kept them apart by the old file)."""
+    other = tmp_path / "other" / "liminal.db"
+    theirs = [other.parent / "logs" / "liminal.log"]
+    _process(own_log, "app-integrator", 71, [("app-integrator", 1, "fetcher: this database's pass")])
+    _process(own_log, "app-integrator", 72, [("app-integrator", 2, "fetcher: the other's pass")], legacy=theirs)
+    _process(own_log, "host-feed-massive", 73, [("host-feed-massive", 3, "sync massive: 9 rows saved")], legacy=theirs)
+    logbook.terminal_end()
+    assert [logs.parse(x).text for x in activity.panel_lines(db, 10)] == ["fetcher: this database's pass"]
+    assert queue.plugin_lines(db, "massive") == []
+    assert [logs.parse(x).text for x in queue.plugin_lines(other, "massive")] == ["sync massive: 9 rows saved"]
 
 
 def test_the_activity_and_a_plugins_status_answer_no_log_lines(db):

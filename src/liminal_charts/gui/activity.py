@@ -46,7 +46,8 @@ def panel_lines(db_path: Path, lines: int = 200, most_bytes: int = LOG_TAIL_BYTE
                 window: int | None = None) -> list[str]:
     """The newest `lines` lines of the panels, the oldest first: the old text log's last lines (this system's own:
     logs/liminal.log, or logs/liminal-linux.log beside another system's data; frozen since D23) and the records of
-    PANEL_SOURCES, by time (liminal-libs 1.117.0: logbook.recent.lines_of; logs.tail(follow=False); logs.own_file).
+    PANEL_SOURCES, by time (liminal-libs 1.117.0: logbook.recent.lines_of; logs.tail(follow=False); logs.own_file),
+    of the processes of this database alone (those naming an old file in its logs/ folder: the T42 review's m3).
     `keep` (a record -> bool) and `mentions` (a line -> bool) pick a plugin's own; the old file's last `window` lines
     are looked through for them (all its last `lines` when None). Read only; who may see them is the caller's to say
     (the admin alone: logpanel). Beside a liminal-libs before 1.117.0, the old reading (log_tail of liminal.log)."""
@@ -58,7 +59,9 @@ def panel_lines(db_path: Path, lines: int = 200, most_bytes: int = LOG_TAIL_BYTE
         return [x for x in got if mentions is None or mentions(x)][-lines:]
     old = tail(own_file(log_path(db_path)), window or lines, most_bytes, follow=False)
     old = [x for x in old if mentions is None or mentions(x)]
-    return merged(old, lines_of(PANEL_SOURCES, lines, most_bytes, keep=keep), lines)
+    # (one database's processes alone: several integrators on their own databases share the log folder; m3)
+    return merged(old, lines_of(PANEL_SOURCES, lines, most_bytes, keep=keep, legacy_dir=log_path(db_path).parent),
+                  lines)
 
 
 def log_tail(path: Path, lines: int = 200, most_bytes: int = LOG_TAIL_BYTES) -> list[str]:

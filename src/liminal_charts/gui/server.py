@@ -238,10 +238,10 @@ class ChartApp:
             try:
                 b.close()
             except Exception as e:  # noqa: BLE001 - one broker's failure to end keeps no store open
-                # to the app's log (the frame's Logger: liminal.log, stamped with its source, liminal-libs 1.115.0),
-                # not stderr, which the service or the keeper sends nowhere
-                (getattr(self.frame, "log", None) or (lambda m: print(m, file=sys.stderr, flush=True)))(
-                    f"a broker plug-in did not end cleanly: {type(e).__name__}: {e}")
+                # to the app's log (the frame's emitter: its process's Terminal, D23), not stderr, which the service
+                # or the keeper sends nowhere; a failure line, so a warning (D23 §5.3; the T42 review's n7)
+                terminal.say(getattr(self.frame, "log", None) or (lambda m: print(m, file=sys.stderr, flush=True)),
+                             "warn", f"a broker plug-in did not end cleanly: {type(e).__name__}: {e}")
         with self._attempts_lock:  # the brokers' attempts: opened again on their next write
             if self._attempts_store is not None:
                 self._attempts_store.close()
@@ -1749,20 +1749,19 @@ class ChartApp:
 
         source = q.get("source") or "massive"
         source = source if source in providers() else "massive"  # a feed this app has (a page may remember an old one)
-        lines = max(1, min(int(q.get("lines", 200)), 1000))
-        focus = (q.get("open") or "").strip()
+        focus = (q.get("open") or "").strip()  # (no `lines`: the log's are GET /api/log-lines', the T42 review's n6)
         focus = focus if 0 < len(focus) <= 32 else None
         with self._status_lock:
             now = time.monotonic()
             for k in [k for k, v in self._activity.items() if now - v[0] > ACTIVITY_TTL_S]:
                 del self._activity[k]  # expired: made again when asked
             hit = self._activity.get(source)
-            if hit is None or hit[1] != (lines, focus):
+            if hit is None or hit[1] != focus:
                 if self._official_at is None or now - self._official_at >= OFFICIAL_TTL_S:
                     # the sync's official holidays, so "new" here agrees with it on an unscheduled closure
                     self._official_at = now
                     freshness.use_official(self._status_store)
-                hit = self._activity[source] = (now, (lines, focus), activity.activity(
+                hit = self._activity[source] = (now, focus, activity.activity(
                     self._status_store, self.settings, self.store.path, source, focus=focus,
                     rows_cache=self._activity_rows, rows_ttl_s=SYMBOL_ROWS_TTL_S))
             out = dict(hit[2])
@@ -1788,7 +1787,8 @@ class ChartApp:
                               q.get("state") or None, limit, settings=self.settings)
 
     def plugin_fetching(self, name: str) -> dict:
-        """A plugin's fetching status for its page (gui/queue.py): its state, queue, feeds, limits, runs, log."""
+        """A plugin's fetching status for its page (gui/queue.py): its state, queue, feeds, limits, runs (its log
+        lines are the admin's: GET /api/log-lines, logpanel)."""
         from . import queue
 
         with self._status_lock:
