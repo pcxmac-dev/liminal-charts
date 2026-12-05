@@ -1749,7 +1749,7 @@ class ChartApp:
 
         source = q.get("source") or "massive"
         source = source if source in providers() else "massive"  # a feed this app has (a page may remember an old one)
-        focus = (q.get("open") or "").strip()  # (no `lines`: the log's are GET /api/log-lines', the T42 review's n6)
+        focus = (q.get("open") or "").strip()  # (no `lines`: the log's are GET /api/log-lines; T42 review n6)
         focus = focus if 0 < len(focus) <= 32 else None
         with self._status_lock:
             now = time.monotonic()
