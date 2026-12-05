@@ -88,7 +88,7 @@ def test_sync_reports_the_symbol_it_is_working_on_and_its_request_cost(store):
     assert any(line.startswith("IXIC minute:") and "requests)" in line for line in lines)
 
 
-def test_activity_endpoint_summarises_store_runs_and_log(tmp_path):
+def test_activity_endpoint_summarises_store_runs_and_no_log(tmp_path, own_log):
     db = tmp_path / "liminal.db"
     settings = load_settings(env={"LIMINAL_DB": str(db)}, env_file=None)
     with Store(db, check_same_thread=False) as s:
@@ -107,7 +107,8 @@ def test_activity_endpoint_summarises_store_runs_and_log(tmp_path):
     assert out["runs"][0]["status"] == "abandoned" and out["runs"][0]["current"] == "AAPL"
     assert {x["ticker"]: x["state"] for x in out["symbols"]} == {"AAPL": "backfilling", "MSFT": "queued"}
     assert out["backfill"]["total"] == 2 and out["backfill"]["requestsLeft"] > 0 and out["backfill"]["runs"] == 1
-    assert out["log"][-1].endswith("AAPL minute: 5 rows")
+    assert "log" not in out  # (0.2.35, D23 N10 (a): the log's lines are the admin's alone, GET /api/log-lines)
+    assert any(x.endswith("AAPL minute: 5 rows") for x in act.panel_lines(db))  # (the old file's, for the admin)
 
 
 def test_activity_sees_a_live_run(tmp_path, monkeypatch):

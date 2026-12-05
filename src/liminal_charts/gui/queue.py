@@ -5,7 +5,8 @@ like symbols", "the plugin status will be available in the plugins:: plugin page
 the fetch queue (storage/queue.py) across plugins: every resource waiting, being fetched, held,
 failed or done, by plugin, kind and state; a row left running by a process that is gone says so.
 A plugin's page shows its own: whether it is fetching (and what), waiting, paused or stopped, its
-queue, its feeds' requests against their caps, their limits and runs, and its lines of the log.
+queue, its feeds' requests against their caps, their limits and runs; its lines of the log are the
+admin's alone (0.2.35, D23 N10 (a): plugin_lines, answered by GET /api/log-lines, logpanel).
 Read from the queue, the ledgers, the kills, the run locks and the log: no requests.
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ from liminal_libs import collector, killswitch
 from liminal_libs.sources import feed_profiles, providers, publishers
 from liminal_libs.sources.registry import label, manual_only, plugin_feeds, plugin_of, publisher_of, publisher_parts
 from liminal_libs.symbols import ASSETS, resolve
-from .activity import STATUS_TAIL_BYTES, ET, fetching_feeds, limits, log_path, log_tail, symbol_status
+from .activity import STATUS_TAIL_BYTES, ET, fetching_feeds, limits, panel_lines, symbol_status
 
 RESOLUTIONS = ("day", "minute", "second")  # the bars a feed sends, coarsest first
 
@@ -144,7 +145,27 @@ def _mentions(line: str, words: list[str]) -> bool:
     return any(f"{w.lower()}:" in low or f"{w.lower()} " in low for w in words)
 
 
-def plugin_status(store, settings, db_path: Path, name: str, now: datetime | None = None, log_lines: int = 40) -> dict:
+def plugin_lines(db_path: Path, name: str, log_lines: int = 40) -> list[str]:
+    """A plugin's status lines (0.2.35, D23 N10 (a): the admin's alone, logpanel): the newest `log_lines` lines of the
+    panels (activity.panel_lines) that are its own: a record of its sources (plugin-NAME, its feeds' plugin-FEED and
+    host-feed-FEED) or naming it, its feeds or its parts (`massive: ...`, `sync massive ...`); the old log's last 1,500
+    lines looked through for the words, in a window that holds them (STATUS_TAIL_BYTES)."""
+    if name not in providers() and name not in publishers():
+        raise LookupError(f"no plugin named {name}")
+    feeds, pubs = _parts(name)
+    words = [*feeds, *pubs, name, *(publishers()[p].title for p in pubs)]
+    own = {f"plugin-{name}", *(f"plugin-{f}" for f in feeds), *(f"host-feed-{f}" for f in feeds)}
+
+    def keep(rec: dict) -> bool:
+        return rec.get("source") in own or _mentions(str(rec.get("msg") or ""), words)
+
+    # (a window that holds the 1,500 lines: 64 KiB held about 700 of liminal.log, and the moved file's end, days old,
+    # came before them: the T47 review's M1)
+    return panel_lines(db_path, log_lines, STATUS_TAIL_BYTES, keep=keep, mentions=lambda x: _mentions(x, words),
+                       window=1500)
+
+
+def plugin_status(store, settings, db_path: Path, name: str, now: datetime | None = None) -> dict:
     """A plugin's fetching on its page (see the module's docstring)."""
     if name not in providers() and name not in publishers():
         raise LookupError(f"no plugin named {name}")
@@ -189,10 +210,6 @@ def plugin_status(store, settings, db_path: Path, name: str, now: datetime | Non
             r["seconds"] = round((b.astimezone(timezone.utc) - a.astimezone(timezone.utc)).total_seconds())
         except (TypeError, ValueError):
             r["seconds"] = None
-    words = [*feeds, *pubs, name, *(publishers()[p].title for p in pubs)]
-    # (a window that holds the 1,500 lines: 64 KiB held about 700 of liminal.log, and the moved file's end, days old,
-    # came before them: the T47 review's M1)
-    log = [line for line in log_tail(log_path(db_path), 1500, STATUS_TAIL_BYTES) if _mentions(line, words)][-log_lines:]
     return {"name": name, "state": state, "why": why, "running": running, "counts": counts, "rows": rows,
-            "feeds": feed_rows, "limits": limit_rows, "runs": runs, "log": log, "parts": pubs,
+            "feeds": feed_rows, "limits": limit_rows, "runs": runs, "parts": pubs,
             "paused": pause, "kill": kill}

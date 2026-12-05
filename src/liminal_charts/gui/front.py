@@ -46,9 +46,9 @@ from liminal_libs.apps import PAIRS_PATH, SESSION_HEADER, Binding, PortTaken, fo
 from liminal_libs.apps.app import APIS_PATH
 from liminal_libs.apps import databases as db_section
 from liminal_libs.apps.platform import ELSEWHERE
-from liminal_libs.logs import log_to
+from .. import terminal
 from ..frame import ChartsApp
-from . import web
+from . import logpanel, web
 from .web import WRITE_HEADER
 
 INTEGRATOR_PORT = 8785  # the integrator's page and data API (LIMINAL_FETCHER_PORT; none: no page)
@@ -154,7 +154,8 @@ class Front:
         answers (the integrator is not running: said once; it is the user's to start, never started here)."""
         port = integrator_port()
         if port is None:
-            self.log(f"the integrator has no page (LIMINAL_FETCHER_PORT): {self.name} cannot reach its data")
+            terminal.say(self.log, "warn", f"the integrator has no page (LIMINAL_FETCHER_PORT): {self.name} cannot "
+                                           "reach its data")
             return None
         if web.listening(port):
             if self._port != port:
@@ -164,8 +165,9 @@ class Front:
         self._port = None
         if self._absent != port:
             self._absent = port
-            self.log(f"the integrator is not running (nothing answers at http://127.0.0.1:{port}/): {self.name} has no "
-                     "data until it is started (liminal-integrator serve, or its service); nothing is started from here")
+            terminal.say(self.log, "warn", "the integrator is not running (nothing answers at "
+                                           f"http://127.0.0.1:{port}/): {self.name} has no data until it is started "
+                                           "(liminal-integrator serve, or its service); nothing is started from here")
         return None
 
     def login_object(self):
@@ -247,8 +249,9 @@ class Front:
         self._platform = None
         if self._platform_absent != url:
             self._platform_absent = url
-            self.log(f"the platform is not running (nothing answers at {url}/): its icons are not on {self.name}'s rail "
-                     "until it is started; nothing is started from here")
+            terminal.say(self.log, "warn", f"the platform is not running (nothing answers at {url}/): its icons are "
+                                           f"not on {self.name}'s rail until it is started; nothing is started from "
+                                           "here")
         return None
 
     def trays(self) -> list[dict]:
@@ -298,6 +301,12 @@ def make_front_handler(front: Front):
             if path == web.UI_PATH:
                 if self._from_this_app():
                     self._ui("GET")
+                return
+            if path == "/api/log-lines":  # (logpanel.PATH) the panels' lines, read here: its login's admin alone
+                if self._from_this_app():
+                    q = {k: v[-1] for k, v in parse_qs(urlsplit(self.path).query).items()}
+                    status, body = logpanel.answer(front.db_path, q, logpanel.is_admin(front.charts, self))
+                    self._json(body, status)
                 return
             if path == PAIRS_PATH:  # the pairs the charts app's plugins ask for (a login run on its own asks it here)
                 if self._from_this_app():
@@ -530,17 +539,19 @@ def serve_front(db_path: Path, port: int = 8765, open_browser: bool = True, log=
     server shut down, the charts app it holds stopped (its login, what it started)."""
     from ..stamped import console, timed
 
-    log = log or log_to(db_path, source="charts")
+    log = log or terminal.log_for(db_path, "charts")  # (0.2.35, D23 T42: until then log_to's shim)
     with timed(log, "front: its objects built"):  # the front and the login it holds made (liminal-libs 1.115.0)
         front = Front(db_path, log)
     stop = stop or threading.Event()
     if port and web.listening(port):  # a bind alone cannot tell on Windows (web.listening)
-        log(f"front: port {port} is taken (something else answers there): the chart app is not started, nor on another port")
+        terminal.say(log, "error", f"front: port {port} is taken (something else answers there): the chart app is not "
+                                   "started, nor on another port")
         raise PortTaken(front.charts, port)
     try:
         httpd = ThreadingHTTPServer(("127.0.0.1", port), make_front_handler(front))
     except OSError as e:
-        log(f"front: port {port} could not be had ({e}): the chart app is not started, nor on another port")
+        terminal.say(log, "error", f"front: port {port} could not be had ({e}): the chart app is not started, nor on "
+                                   "another port")
         raise PortTaken(front.charts, port, e) from None
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     front.url = url.rstrip("/")

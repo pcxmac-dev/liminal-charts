@@ -25,8 +25,9 @@ from liminal_libs.symbols import resolve
 from liminal_libs.sources import DataSource, build_source, feed_profiles, is_archive, providers, supports
 from liminal_libs.storage import COMPOSITE, Store, feeds_backup_dir
 from liminal_libs.host import attach_fetcher, wait_for_fetcher, wait_for_requests  # noqa: F401 (the fetcher's clients' side)
-from liminal_libs.logs import LOG_KEEP, LOG_MAX_BYTES, Logger  # noqa: F401
-from .stamped import install_logs, timed  # (stand-ins with a liminal-libs before 1.115.0)
+from liminal_libs.logs import LOG_KEEP, LOG_MAX_BYTES  # noqa: F401
+from . import terminal  # 0.2.35 (D23 T42): each process and command line a Terminal, its lines its emitter's
+from .stamped import timed  # (a stand-in with a liminal-libs before 1.115.0)
 from liminal_libs.proc import hold_until_interrupted
 from liminal_libs.sources import feed_closed as _feed_closed
 from liminal_libs.stores import HISTORY_BUDGET_S, HISTORY_LOCK, history_due  # noqa: F401
@@ -136,11 +137,11 @@ def _budget(settings: Settings, store: Store, source: str) -> int:
 _PROCESS = [None]  # a host process's own source (cmd_host): every line it writes names it, whatever its command's
 
 
-def _log(db_path: Path, source: str | None = None) -> Logger:
-    """The database's log (logs/liminal.log beside it), each line naming `source` after its stamp and pid
-    (liminal-libs 1.115.0: `2026-12-04T00:49:16.123456-08:00 [pid 1234 sync] ...`), or in a host's process the
-    host's (a feed's run there is `host-feed-massive`'s, not `sync`'s)."""
-    return Logger(Path(db_path).parent / "logs" / "liminal.log", source=_PROCESS[0] or source)
+def _log(db_path: Path, source: str | None = None):
+    """The emitter of `source` (1.115.0's short name: sync, derive, history ...) in this process's Terminal, or in a
+    host's process the host's (a feed's run there is `host-feed-massive`'s, not `sync`'s): its records in the process
+    file, each line printed as before (0.2.35, D23 T42: terminal.log_for; until then a Logger of logs/liminal.log)."""
+    return terminal.log_for(db_path, _PROCESS[0] or source)
 
 
 def _host_source(name: str) -> str:
@@ -168,7 +169,7 @@ def api_run(args, settings: Settings, command: str, lock: bool = True) -> Iterat
     off = link.clock_off(settings.db_path)
     if off:  # a suite on another system than the data's, its clock off that system's: what a run decides by the
         # clock (a day's end, a session's open) would not agree with what the other side reads
-        log(f"{args.source}: {off}")
+        terminal.say(log, "warn", f"{args.source}: {off}")
         raise Busy(off)
     with Store(settings.db_path) as store, (run_lock(settings.db_path, args.source) if lock else nullcontext()):
         if lock:
@@ -177,7 +178,8 @@ def api_run(args, settings: Settings, command: str, lock: bool = True) -> Iterat
 
         kill = killswitch.killed(store, args.source, "fetch")
         if kill:  # the kill policy: nothing is sent to a killed feed until the kill ends or the user lifts it
-            log(f"{args.source}: killed until {kill['until'][:16].replace('T', ' ')} UTC ({kill['why']}); nothing sent")
+            terminal.say(log, "warn", f"{args.source}: killed until {kill['until'][:16].replace('T', ' ')} UTC "
+                                      f"({kill['why']}); nothing sent")
             store.feed_event(args.source, "fetch", "skipped", detail=f"killed until {kill['until']}")
             yield None, store, log  # type: ignore[misc]
             return
@@ -207,12 +209,12 @@ def api_run(args, settings: Settings, command: str, lock: bool = True) -> Iterat
             yield source, store, log
         except collector.StopRun as e:
             status, message = "stopped", str(e)
-            log(f"stopped: {e}")
+            terminal.say(log, "warn", f"stopped: {e}")
             if e.strike:
                 killswitch.strike(store, args.source, "fetch", str(e), log=log, at_least_s=killswitch.retry_after_s(e))
         except SourceError as e:  # the run as a whole failed on the server's side, or was refused
             status, message = "error", str(e)
-            log(f"error: {e}")
+            terminal.say(log, "error", f"error: {e}")
             if not isinstance(e, NotEntitled) and (killswitch.is_refusal(e, e.status) or e.status == 0 or e.status >= 500):
                 killswitch.strike(store, args.source, "fetch", str(e), log=log, at_least_s=killswitch.retry_after_s(e))
         except Exception as e:
@@ -452,7 +454,7 @@ def cmd_sync(args, settings: Settings) -> int:
     that is fetching takes them next in its own run. Then, outside the run locks, the composites
     and derived frames from what arrived (after_sync): they fetch nothing; once an hour for the
     hourly sync, not after each feed's run (--fetch-only, as dispatch starts them)."""
-    install_logs("sync", _log(settings.db_path, "sync"))  # its records, warnings and a traceback, stamped there
+    _log(settings.db_path, "sync")  # its Terminal (main started it; here when called alone), its bridges with it
     stop = getattr(args, "_stop", None)
     if stop is None:  # 0.2.5: its TERM (SIGTERM, or its stop event on Windows), passed down to every step
         stop = args._stop = listen_for_stop()
@@ -485,7 +487,7 @@ def dispatch(settings: Settings, log=None, tickers: set[str] | None = None, stop
         return 0
     held = attach_fetcher(settings.db_path, log)
     if held is None:
-        log("sync: no fetcher answered (and none could be started); nothing fetched")
+        terminal.say(log, "warn", "sync: no fetcher answered (and none could be started); nothing fetched")
         return 0
     if stop is not None:  # 0.2.5: asked to stop, the fetcher is let go with a word (the waits below see it gone)
         threading.Thread(target=lambda: stop.wait() and held.detach(), name="sync-stop", daemon=True).start()
@@ -545,7 +547,7 @@ def _stores_pass(settings: Settings, log, history: bool = True):
             log(f"history: started copying the closed months of {', '.join(feeds)} to DuckDB, in a process of its own")
             return start_history(settings.db_path)
     except Exception as e:  # noqa: BLE001 - the stores are the sync's extras: its data is in
-        log(f"stores: failed ({type(e).__name__}: {e})")
+        terminal.say(log, "exception", f"stores: failed ({type(e).__name__}: {e})")
     return None
 
 
@@ -590,7 +592,7 @@ def cmd_history(args, settings: Settings) -> int:
         print("read-only (LIMINAL_READONLY): nothing is copied")
         return 0
     if not history.available():
-        log("history: duckdb is not installed here: every month stays in SQLite alone")
+        terminal.say(log, "warn", "history: duckdb is not installed here: every month stays in SQLite alone")
         return 0
     from liminal_libs import claims, mounts
 
@@ -753,7 +755,7 @@ def _fetch_gov(settings: Settings, log, force: bool = False, stop=None) -> None:
             return
         publications.run_due(settings, log, force=force)
     except Exception as e:  # noqa: BLE001 - the publications are extras: the run's data is in
-        log(f"publications: failed ({type(e).__name__}: {e})")
+        terminal.say(log, "exception", f"publications: failed ({type(e).__name__}: {e})")
 
 
 def _read_due(settings: Settings, log, force: bool, stopping) -> None:
@@ -891,7 +893,7 @@ def _sync(args, settings: Settings) -> tuple[int, int]:
             errors.append(f"{name}: {e}")  # feed not configured on this machine
         except Exception as e:  # noqa: BLE001 - recorded as this feed's run error (api_run); the next feeds go on
             errors.append(f"{name}: {type(e).__name__}: {e}")
-            _log(settings.db_path, "sync")(f"sync {name}: failed ({e}); next feed")
+            terminal.say(_log(settings.db_path, "sync"), "exception", f"sync {name}: failed ({e}); next feed")
     if not ran and errors:
         raise ConfigError("; ".join(errors))
     for e in errors:
@@ -1065,8 +1067,7 @@ def _cmd_host(args, settings: Settings) -> int:
     ends, its data secured, once the last one has gone. `live`: the recorder (live.HOST)."""
     from liminal_libs import host, live
 
-    log = _log(settings.db_path, _host_source(args.name))
-    install_logs(_host_source(args.name), log)  # its logging records and an uncaught traceback, stamped there
+    log = _log(settings.db_path, _host_source(args.name))  # its Terminal (and bridges): the host's own source
     # 0.2.5: a host answers its app's stop event too (Windows: a console-less pythonw hears no SIGTERM, which
     # Host.serve answers elsewhere): the integrator's for its fetcher, its feeds' runs and the closed months' copy, the
     # charts' for the recorder. MongoDB's keeper answers none: it ends once its clients have let it go
@@ -1077,7 +1078,7 @@ def _cmd_host(args, settings: Settings) -> int:
         try:
             from liminal_integrator import fetcher as integrator_fetcher
         except ImportError:
-            log(f"host fetcher: {NO_INTEGRATOR}")
+            terminal.say(log, "error", f"host fetcher: {NO_INTEGRATOR}")
             return 2
         integrator_fetcher.run_host(settings, log)
         return 0
@@ -1100,7 +1101,7 @@ def _cmd_host(args, settings: Settings) -> int:
         try:
             mongo.startable()
         except RuntimeError as e:
-            log(f"host mongo: {e}; not run")
+            terminal.say(log, "error", f"host mongo: {e}; not run")
             return 0
         h = host.Host(mongo.KEEPER, settings.db_path, log=log)
         # the server shut down once, by the host's secure (after the work, and when the work failed too): liminal-libs
@@ -1142,7 +1143,8 @@ def _host_answers_its_stop_event(name: str, app: str, log, k32=None, every: floa
         while not callable(getsignal(signal.SIGTERM)) and time.monotonic() < end:
             time.sleep(STOP_LOOK_S)
         if not callable(getsignal(signal.SIGTERM)):
-            log(f"host {name}: asked to stop ({event_name}) before it served: left to its clients")
+            terminal.say(log, "warn", f"host {name}: asked to stop ({event_name}) before it served: left to its "
+                                      "clients")
             return
         log(f"host {name}: asked to stop ({event_name}): it ends, its data secured")
         raise_signal(signal.SIGTERM)
@@ -1572,7 +1574,7 @@ def _scan(name: str, source, store: Store, log, due_days: float | None = None, s
     except (RateLimited, Unauthorized):
         raise  # the server said stop: the run ends and the feed is killed (api_run), not asked on at once
     except Exception as e:  # noqa: BLE001 - a scan must not stop the feed's run
-        log(f"{name}: capability scan failed ({type(e).__name__}: {e})")
+        terminal.say(log, "exception", f"{name}: capability scan failed ({type(e).__name__}: {e})")
         return
     found, carried = _carried_over(p, found, last)
     sourcing.Scans.keep(store, name, found, now)
@@ -1777,7 +1779,7 @@ def cmd_gui(args, settings: Settings) -> int:
     (nothing collected: a read-only copy, a test). A port something else holds: said, 1, nothing started."""
     from liminal_libs.apps import PortTaken
 
-    install_logs("charts", _log(settings.db_path, "charts"))  # the process's records and tracebacks, stamped
+    _log(settings.db_path, "charts")  # the process's Terminal (main started it; here when called alone)
     try:
         if args.alone:
             from .gui.server import serve
@@ -2343,6 +2345,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    term = terminal.start(args)  # 0.2.35 (D23 T42): the command's Terminal, before its settings (a failure a record)
     if isinstance(getattr(args, "ticker", None), str) and args.command not in ("probe",):
         args.ticker = resolve(args.ticker).ticker  # data commands accept SPCX::NASDAQ, USDEUR, NQ1! ...
     try:
@@ -2367,10 +2370,13 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args, settings)
     except ConfigError as e:
         print(f"config error: {e}", file=sys.stderr)
+        terminal.kept(term, "error", f"config error: {e}")  # (printed for the person already: kept, not echoed)
         return 2
     except TicksBlocked as e:
         print(str(e), file=sys.stderr)
+        terminal.kept(term, "error", str(e))
         return 2
     except (Behind, LinkError) as e:  # a database on another system's drive that this software is ahead of (said,
         print(str(e), file=sys.stderr)  # not altered), or one whose own system cannot be reached to open it
+        terminal.kept(term, "error", str(e))
         return 2

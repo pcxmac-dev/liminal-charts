@@ -37,7 +37,7 @@ def db(tmp_path):
 @pytest.fixture
 def logged(monkeypatch):
     lines: list[str] = []
-    monkeypatch.setattr(cli, "Logger", lambda path, source=None: lines.append)
+    monkeypatch.setattr(cli, "_log", lambda db_path, source=None: lines.append)
     return lines
 
 

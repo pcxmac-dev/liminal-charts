@@ -279,6 +279,8 @@
   const F_STATE = { fetching: 'fetching', waiting: 'waiting', idle: 'idle', paused: 'paused', halted: 'halted', killed: 'stopped' };
   const Q_LABEL = { running: 'fetching', waiting: 'waiting', held: 'held', failed: 'failed', stopped: 'stopped', done: 'done' };
   const fetchState = { name: null, data: null, timer: null, audits: null, auditsAt: 0 };
+  // a plugin's log lines are the login's admin's alone (0.2.35, D23 N10 (a)): said so to anyone else
+  const LOG_ADMIN_ONLY = '<h4>Its log</h4><div class="p-muted small">Shown to the admin alone (its secret user).</div>';
   const shown = () => (publisher() || plugin())?.name || null;
   const meter = (f, cls = '') => `<span class="meter ${cls}"><span style="width:${Math.max(0, Math.min(100, (f || 0) * 100)).toFixed(1)}%"></span></span>`;
   const dur = (s) => (s == null ? '–' : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
@@ -291,6 +293,11 @@
     if (!name || document.body.dataset.view !== 'plugins' || document.hidden) return;
     try {
       const got = await api(`/api/plugin-fetching?name=${encodeURIComponent(name)}`);
+      // its log lines (0.2.35, D23 N10 (a)): the login's admin alone, asked of the server the page is signed in to; a
+      // server from before answers no such route and sends them in `log`, kept as it came
+      const lines = await getJson(`/api/log-lines?for=plugin&name=${encodeURIComponent(name)}`).catch(() => null);
+      if (lines?.ok && Array.isArray(lines.body?.lines)) got.log = lines.body.lines;
+      else if (lines?.status === 403) { got.log = []; got.logAdminOnly = true; }
       if (Date.now() - fetchState.auditsAt > 60_000) {
         fetchState.audits = await api('/api/audits').catch(() => fetchState.audits);
         fetchState.auditsAt = Date.now();
@@ -348,7 +355,7 @@
       ${limits ? `<h4>Request windows now</h4><table class="act-table ex-mini"><thead><tr><th>Server</th><th>Kept to</th><th>Window now</th><th>Next request</th><th>Month</th></tr></thead><tbody>${limits}</tbody></table>` : ''}
       ${runs ? `<h4>Runs</h4><table class="act-table ex-mini"><thead><tr><th>Started (ET)</th><th>Feed</th><th>Status</th><th class="num">Requests</th><th class="num">Rows</th><th class="num">Took</th><th>Note</th></tr></thead><tbody>${runs}</tbody></table>` : ''}
       ${auditRows ? `<h4>Audits of its feeds</h4><table class="act-table ex-mini"><thead><tr><th>When</th><th>Symbol</th><th>Stored → checked by</th><th>Verdict</th><th class="num">Bars</th><th>Difference</th></tr></thead><tbody>${auditRows}</tbody></table>` : ''}
-      ${log ? `<h4>Its log</h4><div class="act-log pl-log">${log}</div>` : ''}`;
+      ${log ? `<h4>Its log</h4><div class="act-log pl-log">${log}</div>` : f.logAdminOnly ? LOG_ADMIN_ONLY : ''}`;
   }
 
   function listHtml() {

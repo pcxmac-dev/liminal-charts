@@ -1819,6 +1819,57 @@ one without its log bound to that container's id, a failed update's container se
 room for each log's size asked before a work's first change. Charts runs on 1.116.3 and 1.116.4 alike (its focused
 tests, test_activity, test_review_fixes and test_manual_downloads, pass on both).
 
+### Each process a Terminal, the log panels the admin's (0.2.35, 2026-12-05; D23 T42)
+
+D23's step 3 (Desktop/planning/logs/2026-12-03/net-logging/design-v2-final.md, §1.2, §5.1, §5.3 and N10 (a)), on
+liminal-libs 1.117.0 (its floor now: `logbook.recent.lines_of`, `logs.own_file`, `logs.tail(follow=False)`).
+
+- **No Logger and no `log_to` any more.** Every line the charts write is its process's Terminal's (`terminal.py`):
+  `cli._log`, `server._log_to` and the front's log are `terminal.log_for`, an emitter of liminal-libs' logbook, its
+  records in the process file `log/<source>/<source>.<start>-<pid>.jsonl`. The sources are D23's: the chart app (`gui`,
+  the front or alone) `app-charts`; `host NAME` its own (`host-live`, `host-feed-massive`, the fetcher `host-fetcher`),
+  every line of that process naming the host; every other command `app-charts` with the command in `fields.command`
+  (a step naming itself, `gov`, `datasets`, `live`, by its own word, as before). The command line starts its
+  Terminal as soon as its arguments are read (`terminal.start`, in `main`), before its settings, so a configuration
+  error is an `error` record as well as the words printed; the integrator's own command lines (`fetcher`, `service`)
+  name themselves. Starting a Terminal installs the library's bridges, so `install_logs` is no longer called (gone
+  from `stamped.py`). Each line is still printed wherever the process's stdout goes, as the Logger printed it, the
+  record marked as echoed; logs/liminal.log beside the database is only named in the process file's header (this
+  system's own name: `liminal-linux.log` beside another system's data). Nothing is written to `store/data/logs`.
+- **The failure lines have their levels** (`terminal.say`; no level guessed from the words, D23 Q16): a run that
+  cannot begin while the clocks disagree, a killed feed, a run stopped (`stopped: ...`), no fetcher answering, history
+  without DuckDB, a host asked to stop before it served, the integrator or the platform not answering at the front
+  and a publication not rechecked are `warn`; a run refused by its server (`error: ...`), the fetcher host without
+  liminal-integrator, a MongoDB keeper that cannot start and a port the front cannot have are `error`; the stores'
+  pass, the publications, a feed's failed run, a capability scan, the first page's extras and a recheck failing are
+  `error` with their tracebacks. A plain callable given as a log (a test's list) still gets the text alone.
+- **The log panels are the admin's alone, read by source** (N10 (a); Q7: only the admin reads logs). A plugin's status
+  lines (its page in the Plugins view) and the activity's tail are no longer in `/api/plugin-fetching` and
+  `/api/activity`; `GET /api/log-lines?for=plugin&name=NAME` (or `?for=activity`, `&lines=`) answers them, at the
+  server whose login the page is signed in to, and only to that login's admin (its secret user signed in there;
+  `logpanel.is_admin` looks at the session without keeping it alive): the front answers it itself, never passing it
+  on (the integrator's data API cannot tell who is at the front's page), and the integrator's own page answers its
+  own login's admin; anyone else is refused (403) and the page says the log is the admin's. The lines
+  (`activity.panel_lines`) are the records of `PANEL_SOURCES` (the charts', the integrator's and every host's:
+  never another app's), read from this system's own log folder by their sources (only those folders are listed, and
+  a read is bounded), after the old text file's last lines. A plugin's are its own sources' records (`plugin-NAME`,
+  its feeds' `plugin-FEED` and `host-feed-FEED`) and the lines naming it (`queue.plugin_lines`).
+- **The Linux suite's panels no longer freeze** (the T37 review's L12): inside WSL on Windows' data they read Windows'
+  liminal.log, frozen since T37, and looked for the records of the processes naming it, while Linux's named
+  liminal-linux.log. Read by source from Linux's own folder (`~/liminal/log`), after Linux's own old file, they show
+  Linux's live lines.
+- The page (plugins.js) asks for its log lines apart from the fetching status; a server from before answers no such
+  route, and the lines it sends in the status are shown as they came.
+
+Tests: tests/test_terminal_panels.py (19, new): each way in a Terminal of its own; a line its Terminal's record,
+printed once, the old file named and never written; the configuration error a record; every leveled line at its
+level, the tracebacks kept; the Linux suite's panels on their own records and old file; a plugin's lines its own; no
+log lines in the activity or the status; the admin alone, the session never kept alive; the front answering the
+lines itself; the integrator's page to its own admin alone; the page asking them apart. Changed with the code:
+tests/conftest.py (`own_log` moved here; no `install_logs` stand-in), test_review_fixes.py, test_activity.py,
+test_manual_downloads.py, and six tests that stood in for `cli.Logger` now stand in for `cli._log`. Each change fails
+its test with it undone (Desktop/planning/logs/2026-12-05/t42/undo.log).
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

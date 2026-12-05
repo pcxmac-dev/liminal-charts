@@ -34,6 +34,33 @@ def log_path(db_path: Path) -> Path:
     return db_path.parent / "logs" / "liminal.log"
 
 
+# 0.2.35 (D23 T42, N10 (a)): the panels' lines are the records of the processes that wrote logs/liminal.log before
+# D23 (liminal-libs 1.116.0), read from this system's own log folder by their sources: the charts' (its page, its
+# command lines), the integrator's (its page, its command lines) and every host's (the fetcher, a feed's run, live,
+# history, mongo). Read by source, never by the name of an old file: the Linux suite's panels looked for the records
+# of Windows' liminal.log while its own processes named liminal-linux.log, and froze (the T37 review's L12)
+PANEL_SOURCES = ("app-charts", "app-integrator", "host-*")
+
+
+def panel_lines(db_path: Path, lines: int = 200, most_bytes: int = LOG_TAIL_BYTES, keep=None, mentions=None,
+                window: int | None = None) -> list[str]:
+    """The newest `lines` lines of the panels, the oldest first: the old text log's last lines (this system's own:
+    logs/liminal.log, or logs/liminal-linux.log beside another system's data; frozen since D23) and the records of
+    PANEL_SOURCES, by time (liminal-libs 1.117.0: logbook.recent.lines_of; logs.tail(follow=False); logs.own_file).
+    `keep` (a record -> bool) and `mentions` (a line -> bool) pick a plugin's own; the old file's last `window` lines
+    are looked through for them (all its last `lines` when None). Read only; who may see them is the caller's to say
+    (the admin alone: logpanel). Beside a liminal-libs before 1.117.0, the old reading (log_tail of liminal.log)."""
+    try:
+        from liminal_libs.logbook.recent import lines_of, merged
+        from liminal_libs.logs import own_file, tail
+    except ImportError:  # a liminal-libs before 1.117.0
+        got = log_tail(log_path(db_path), window or lines, most_bytes)
+        return [x for x in got if mentions is None or mentions(x)][-lines:]
+    old = tail(own_file(log_path(db_path)), window or lines, most_bytes, follow=False)
+    old = [x for x in old if mentions is None or mentions(x)]
+    return merged(old, lines_of(PANEL_SOURCES, lines, most_bytes, keep=keep), lines)
+
+
 def log_tail(path: Path, lines: int = 200, most_bytes: int = LOG_TAIL_BYTES) -> list[str]:
     """The last lines of the log, reading only its last `most_bytes` however large it grows; from the file it was
     moved to a moment ago too, when the log, read whole, holds fewer (liminal-libs 1.115.1: `logs.tail`, every moved
@@ -655,11 +682,12 @@ def derive_progress(store: Store, now: datetime) -> dict | None:
 
 
 def activity(store: Store, settings: Settings, db_path: Path, source: str = "massive",
-             now: datetime | None = None, log_lines: int = 200, focus: str | None = None,
+             now: datetime | None = None, focus: str | None = None,
              rows_cache: dict | None = None, rows_ttl_s: float = 0.0) -> dict:
     """The Fetcher view and the status bar: runs, the feed's symbols (the DETAIL_ROWS most worth
     seeing, with `focus` (the open symbol) always among them; every symbol counted by state),
-    limits, each source's state, live feeds, the log. With `rows_cache`, the symbols' rows (a few
+    limits, each source's state, live feeds (0.2.35: no log lines: they are the admin's, GET /api/log-lines,
+    logpanel). With `rows_cache`, the symbols' rows (a few
     index seeks a symbol in every feed file) are kept `rows_ttl_s`, built again sooner when the
     symbol being fetched changes."""
     now = (now or datetime.now(timezone.utc)).astimezone(ET)
@@ -739,5 +767,4 @@ def activity(store: Store, settings: Settings, db_path: Path, source: str = "mas
         "priority": {t: {"at": v["at"].isoformat(), "runs": v["runs"]}
                      for t, v in collector.priority_requests(store, now).items()},
         "runs": runs,
-        "log": log_tail(log_path(db_path), log_lines),
     }

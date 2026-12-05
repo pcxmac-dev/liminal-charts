@@ -615,13 +615,16 @@ def _refusing(monkeypatch):
     return reached
 
 
-@pytest.fixture(autouse=True)
-def installed_logs(monkeypatch):
-    """A command run here installs no logging handler or excepthook in the test process (liminal-libs 1.115.0's
-    logs.install, which the hosts, the sync and the chart app's start call): each call is recorded instead, as
-    (source, log), for a test to see that its entry point asked for it; the hooks are the library's to test."""
-    from liminal_charts import cli
+@pytest.fixture
+def own_log(tmp_path, monkeypatch):
+    """The process's Terminal writes its records under `tmp_path/log`, started anew for the test and ended after it
+    (liminal-libs 1.116.0, D23; pinned: an unpinned test process never writes the folder its environment names). The
+    commands start their Terminals, and its bridges, themselves (0.2.35: no install_logs); the library's test guard
+    ends it after every test."""
+    from liminal_libs import logbook
 
-    said = []
-    monkeypatch.setattr(cli, "install_logs", lambda source, log=None: said.append((source, log)))
-    return said
+    logbook.terminal_end()
+    monkeypatch.setenv("LIMINAL_LOG_DIR", str(tmp_path / "log"))
+    monkeypatch.setenv("LIMINAL_LOG_PINNED", "1")
+    yield tmp_path / "log"
+    logbook.terminal_end()

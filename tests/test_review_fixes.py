@@ -82,20 +82,6 @@ def test_backups_keep_the_newest_and_never_touch_other_files(tmp_path):
     assert cli.prune_backups(folder, 0) == []  # 0 keeps all
 
 
-@pytest.fixture
-def own_log(tmp_path, monkeypatch):
-    """liminal-libs 1.116.0 (D23, T37): the process's Terminal writes its records under `tmp_path/log`, started anew
-    for the test and ended after it. Pinned (LIMINAL_LOG_PINNED=1): from liminal-libs 1.116.1 an unpinned test process
-    never writes the folder its environment names (Windows copies a saved one into every process)."""
-    from liminal_libs import logbook
-
-    logbook.terminal_end()
-    monkeypatch.setenv("LIMINAL_LOG_DIR", str(tmp_path / "log"))
-    monkeypatch.setenv("LIMINAL_LOG_PINNED", "1")
-    yield tmp_path / "log"
-    logbook.terminal_end()
-
-
 def _records(where) -> list[dict]:
     """The records of the process files under `where` (their header and continuation lines left out)."""
     import json
@@ -108,9 +94,9 @@ def _records(where) -> list[dict]:
 
 def test_no_log_is_moved_or_removed_and_no_line_is_lost(tmp_path, capsys, own_log):
     """The user: "Keep all logs until an agent analyzes them". liminal-libs 1.115.1 (T47) moved a full log to a dated
-    name instead of deleting the sixth file; 1.116.0 (D23, T37) writes each process's own file of records (its
-    Logger a shim) and leaves the old files as they are. The activity panel's tail still shows the newest lines: the
-    old file's own, then the records of the process files that name it, by time (0.2.32)."""
+    name instead of deleting the sixth file; 1.116.0 (D23, T37) writes each process's own file of records and leaves
+    the old files as they are. The activity panel's lines still show the newest: the old file's own, then the records
+    of the charts' processes, by time (0.2.32; 0.2.35, D23 T42: its Terminal's emitter, read by its source)."""
     from liminal_libs import logbook, logs  # the library's: every program of Liminal logs with it
 
     from liminal_charts.gui import activity
@@ -121,16 +107,16 @@ def test_no_log_is_moved_or_removed_and_no_line_is_lost(tmp_path, capsys, own_lo
     old.write_bytes(b"a line from before the change\n")
     path.write_bytes(logs.as_bytes(logs.line("sync", "the last line before 1.116.0", now=None) + "\n"))
     before = path.read_bytes()
-    log = cli.Logger(path)
+    log = cli._log(tmp_path / "liminal.db", "charts")  # (the app's own: no command in its fields)
     for i in range(60):
         log("x" * 40 + str(i))
     logbook.flush(5.0)
     capsys.readouterr()
     assert [r["msg"] for r in _records(own_log)] == ["x" * 40 + str(i) for i in range(60)]  # every line, in order
     assert old.read_bytes() == b"a line from before the change\n" and path.read_bytes() == before  # left as they were
-    tail = [logs.parse(line).text for line in activity.log_tail(path, 5)]
+    tail = [logs.parse(line).text for line in activity.panel_lines(tmp_path / "liminal.db", 5)]
     assert tail == ["x" * 40 + str(i) for i in range(55, 60)]
-    tail = [logs.parse(line).text for line in activity.log_tail(path, 62)]
+    tail = [logs.parse(line).text for line in activity.panel_lines(tmp_path / "liminal.db", 62)]
     assert tail == ["a line from before the change", "the last line before 1.116.0", *("x" * 40 + str(i) for i in range(60))]
 
 
@@ -151,13 +137,14 @@ def test_each_command_names_its_source_and_a_host_its_own(tmp_path, monkeypatch,
     """liminal-libs 1.115.0: every line carries its source. A command's lines name it (sync, derive, history); in a
     host's process every line names the host (a feed's run there is host-feed-NAME's), and the process's source is
     let go when the host ends. 1.116.0 (D23): a command's record is the app's (app-charts) with the command in
-    fields.command, a host's its own; `.short` keeps 1.115.0's name (0.2.32)."""
+    fields.command, a host's its own (0.2.32); its Terminal's emitter, its old file named in the process file's
+    header (0.2.35, D23 T42)."""
     from types import SimpleNamespace
 
     from liminal_libs import logbook
 
     log = cli._log(tmp_path / "liminal.db", "sync")
-    assert (log.short, log.source, log.path) == ("sync", "app-charts", tmp_path / "logs" / "liminal.log")
+    assert (log.source, log.kind, log.fields) == ("app-charts", "command", {"command": "sync"})
     log("sync massive: 3 rows saved")
     logbook.flush(5.0)
     (rec,) = _records(own_log)
@@ -168,7 +155,7 @@ def test_each_command_names_its_source_and_a_host_its_own(tmp_path, monkeypatch,
     monkeypatch.setattr(cli, "_cmd_host", lambda args, settings: seen.append(cli._log(tmp_path / "x.db", "sync").source) or 0)
     assert cli.cmd_host(SimpleNamespace(name="feed-massive"), None) == 0 and seen == ["host-feed-massive"]
     assert cli.cmd_host(SimpleNamespace(name="fetcher"), None) == 0 and seen[-1] == "host-fetcher"
-    assert cli._log(tmp_path / "x.db", "derive").short == "derive"  # let go after the host
+    assert cli._log(tmp_path / "x.db", "derive").fields == {"command": "derive"}  # let go after the host
 
 
 
@@ -178,14 +165,15 @@ class _Installed(Exception):
 
 
 def _stop_at_install(monkeypatch):
-    """install_logs recorded, then the command stopped right there (the rest of it is not this test's)."""
+    """The process's Terminal asked for (terminal.log_for, 0.2.35: until then install_logs), the name it was asked
+    with and the source it maps to recorded, then the command stopped right there (the rest is not this test's)."""
     said = []
 
-    def install(source, log=None):
-        said.append((source, getattr(log, "short", None), getattr(log, "source", None)))
+    def install(db_path, name=None):
+        said.append((name, cli.terminal.source_of(name)[0]))
         raise _Installed
 
-    monkeypatch.setattr(cli, "install_logs", install)
+    monkeypatch.setattr(cli.terminal, "log_for", install)
     return said
 
 
@@ -201,9 +189,8 @@ def test_every_process_that_writes_the_log_stamps_its_own_records(tmp_path, monk
                       (cli.cmd_gui, SimpleNamespace(alone=True))):
         with pytest.raises(_Installed):
             run(args, settings)
-    # (liminal-libs 1.116.0, D23: the Logger's source the mapped one, its `.short` 1.115.0's name; 0.2.32)
-    assert said == [("sync", "sync", "app-charts"), ("host-live", "host-live", "host-live"),
-                    ("charts", "charts", "app-charts")]
+    # (liminal-libs 1.116.0, D23: 1.115.0's name, mapped to D23's source; 0.2.32)
+    assert said == [("sync", "app-charts"), ("host-live", "host-live"), ("charts", "app-charts")]
 
 
 def test_a_runs_source_is_its_commands_first_word(tmp_path, monkeypatch):
@@ -214,7 +201,7 @@ def test_a_runs_source_is_its_commands_first_word(tmp_path, monkeypatch):
     settings.for_source = lambda name: settings
     monkeypatch.setattr(cli, "Store", lambda path: nullcontext("store"))
     with cli.api_run(SimpleNamespace(source="massive"), settings, "download AAPL MSFT NVDA") as (_, _, log):
-        assert (log.short, log.source) == ("download", "app-charts")  # (liminal-libs 1.116.0's mapped source; 0.2.32)
+        assert (log.source, log.fields) == ("app-charts", {"command": "download"})  # (D23's source; 0.2.32)
 
 
 def test_the_recorders_lines_name_the_host(tmp_path, monkeypatch):
@@ -229,7 +216,7 @@ def test_the_recorders_lines_name_the_host(tmp_path, monkeypatch):
     assert cli.make_recorder(SimpleNamespace(db_path=tmp_path / "liminal.db"), [], log=host_log) is host_log
     got.clear()
     cli.make_recorder(SimpleNamespace(db_path=tmp_path / "liminal.db"), [])
-    assert got["log"].short == "live"  # never the file's bare name (`liminal`)
+    assert got["log"].fields == {"command": "live"}  # never the file's bare name (`liminal`)
 
 
 def test_the_chart_app_alone_logs_its_frames_lines(tmp_path, monkeypatch, capsys, own_log):
@@ -304,7 +291,7 @@ def test_the_app_starts_with_a_library_before_its_log_helpers(monkeypatch):
         fallback = importlib.reload(stamped)
         with fallback.timed(print, "x") as t:
             pass
-        assert fallback.install_logs("charts") is None and t is None
+        assert t is None
     finally:
         monkeypatch.setattr(builtins, "__import__", real)
         importlib.reload(stamped)

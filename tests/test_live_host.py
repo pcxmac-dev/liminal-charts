@@ -62,7 +62,7 @@ def test_the_host_command_runs_the_recorder_until_its_clients_are_gone_and_frees
     monkeypatch.setattr(cli, "make_recorder", make_recorder)
     monkeypatch.setattr(live, "take_locks", lambda db: ["lock-a", "lock-b"])
     monkeypatch.setattr(live, "release_locks", lambda locks: events.append(f"released {locks}"))
-    monkeypatch.setattr(cli, "Logger", lambda path, source=None: (lambda m: events.append(m)))
+    monkeypatch.setattr(cli, "_log", lambda db_path, source=None: (lambda m: events.append(m)))
 
     class FakeHost:
         def __init__(self, name, db_path, log=print):
@@ -83,7 +83,7 @@ def test_the_host_command_runs_the_recorder_until_its_clients_are_gone_and_frees
 
 def test_the_host_command_runs_nothing_with_live_recording_off_or_another_recorder_up(tmp_path, monkeypatch):
     logged: list[str] = []
-    monkeypatch.setattr(cli, "Logger", lambda path, source=None: logged.append)
+    monkeypatch.setattr(cli, "_log", lambda db_path, source=None: logged.append)
     off = replace(load_settings(env={"LIVE_CRYPTO": "off"}, env_file=None), db_path=tmp_path / "liminal.db")
     assert cli.cmd_host(SimpleNamespace(name="live"), off) == 0 and "live recording is off" in logged[-1]
     monkeypatch.setattr(live, "take_locks", lambda db: None)

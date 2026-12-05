@@ -28,7 +28,8 @@ from liminal_libs.config import Settings
 from liminal_libs.storage import LayoutLimit, Store
 from liminal_libs.storage.markets import mic_names
 from liminal_libs.storage.requests import AUDIT as AUDIT_KIND, KINDS as ALL_KINDS, OPEN as OPEN_REQUEST, read_status
-from . import activity, astro, web
+from . import activity, astro, logpanel, web
+from .. import terminal
 from ..frame import ChartsApp
 from .bars import CALENDAR, PRICE_BASED, TIME_TYPES, BarEngine, Style, _BoundedCache, resample
 from liminal_libs.calc.derivatives import Model
@@ -301,7 +302,7 @@ class ChartApp:
             try:
                 work()
             except Exception as e:  # noqa: BLE001 - the start's extras never fail a request
-                _log_to(self.store.path)(f"on the first page: {type(e).__name__}: {e}")
+                terminal.say(_log_to(self.store.path), "exception", f"on the first page: {type(e).__name__}: {e}")
         self._on_wake = []
 
     def release(self) -> bool:
@@ -899,9 +900,10 @@ class ChartApp:
         def run() -> None:
             try:
                 if publications.recheck_now(self.settings, name, log) is None:
-                    log(f"publications: {name}: not rechecked (not set up here, or another reader held the lock)")
+                    terminal.say(log, "warn", f"publications: {name}: not rechecked (not set up here, or another "
+                                              "reader held the lock)")
             except Exception as e:  # noqa: BLE001 - logged; the view shows the last findings kept
-                log(f"publications: {name}: recheck failed ({type(e).__name__}: {e})")
+                terminal.say(log, "exception", f"publications: {name}: recheck failed ({type(e).__name__}: {e})")
             finally:
                 self._plugins_cache = None
         t = threading.Thread(target=run, name=f"recheck-{name}", daemon=True)
@@ -1761,7 +1763,7 @@ class ChartApp:
                     self._official_at = now
                     freshness.use_official(self._status_store)
                 hit = self._activity[source] = (now, (lines, focus), activity.activity(
-                    self._status_store, self.settings, self.store.path, source, log_lines=lines, focus=focus,
+                    self._status_store, self.settings, self.store.path, source, focus=focus,
                     rows_cache=self._activity_rows, rows_ttl_s=SYMBOL_ROWS_TTL_S))
             out = dict(hit[2])
         out["feeds"] = self.feeds()
@@ -2756,6 +2758,10 @@ def make_handler(app: ChartApp, port_ref: list[int]):
                     return self._json(app.requests(q))
                 if url.path == "/api/plugin-fetching":
                     return self._json(app.plugin_fetching(q["name"]))
+                if url.path == "/api/log-lines":  # (logpanel.PATH) the panels' lines: its own page's admin alone
+                    admin = logpanel.is_admin(app.frame if integrator_login() else None, self)
+                    status, body = logpanel.answer(app.store.path, q, admin)
+                    return self._json(body, status)
                 if url.path == "/api/plugin-stores":
                     return self._json(app.plugin_stores(q["name"]))
                 if url.path == "/api/datasets":
@@ -2833,11 +2839,10 @@ def _frame(log):
 
 
 def _log_to(db_path):
-    """The app's log (logs/liminal.log beside the database), as the fetcher writes it, its lines naming this
-    process's source (liminal-libs 1.115.0)."""
-    from liminal_libs.logs import log_to
-
-    return log_to(db_path, source=_SOURCE[0])
+    """This process's log, its lines naming its source (app-charts, or app-integrator once serve_integrator runs here):
+    its Terminal's emitter (0.2.35, D23 T42: terminal.log_for; until then liminal-libs' log_to shim of
+    logs/liminal.log beside the database)."""
+    return terminal.log_for(db_path, _SOURCE[0])
 
 
 def _console():

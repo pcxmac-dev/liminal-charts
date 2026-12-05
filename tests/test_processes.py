@@ -223,6 +223,6 @@ def test_one_pass_of_derived_frames_at_a_time(tmp_path, monkeypatch):
     lock = db.with_name(cli.POST_LOCK)
     lock.write_text(f"{proc.os.getppid()} 0")  # another process's pass (a live process)
     logged = []
-    monkeypatch.setattr(cli, "Logger", lambda path, source=None: logged.append)
+    monkeypatch.setattr(cli, "_log", lambda db_path, source=None: logged.append)
     assert cli.after_sync(SimpleNamespace(tickers=None, all_sources=True), SimpleNamespace(db_path=db)) is False
     assert "another process is building them" in logged[0]

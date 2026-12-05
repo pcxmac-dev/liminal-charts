@@ -36,6 +36,9 @@ FRONT_ROUTES = (
                        "first)", "read", "page"),
     ("POST", "/api/ui", "the UI's theme set {\"theme\": name}, in this machine's UI file", "change", "page"),
     ("GET", "/api/login/pairs", "the pairs the charts' plugins ask for, asked by the login it holds", "read", "login"),
+    ("GET", "/api/log-lines", "the log panels' lines (?for=plugin&name=NAME, ?for=activity; ?lines), read here from "
+                              "this system's log folder, to the charts' login's admin alone (D23 N10 (a)); refused "
+                              "(403) to anyone else; never passed on", "read", "page"),
     ("GET", "/api/app/apis", "the charts' own External and Internal API, answered here; with ?plugin=NAME (and "
                              "&of=publisher), one entry of the Plugins view, passed on to the integrator", "read",
      "page"),
@@ -95,12 +98,16 @@ _GETS = (
     ("/api/scheme", "a scheme run over a series, for the Analysis panel"),
     ("/api/replay", "a scheme replayed bar by bar over a series"),
     ("/api/icon", "a symbol's icon (PNG, JPEG, GIF or WebP; never SVG)"),
-    ("/api/activity", "the activity log; ?open from this app's own pages only"),
+    ("/api/activity", "the activity: runs, symbols, limits and feeds (0.2.35: no log lines, /api/log-lines); "
+                      "?open from this app's own pages only"),
     ("/api/exchanges", "the exchanges kept"),
     ("/api/audits", "the audits kept, their scores, the queue and the quality (?ticker: one symbol's)"),
     ("/api/queue", "the Fetcher: the fetch queue across plugins, by plugin, kind and state"),
     ("/api/requests", "the fetcher's requests, as the Fetcher view shows them, with its status"),
-    ("/api/plugin-fetching", "a plugin's fetching status for its page: its state, queue, feeds, limits, runs, log"),
+    ("/api/plugin-fetching", "a plugin's fetching status for its page: its state, queue, feeds, limits, runs (0.2.35: "
+                             "its log lines are /api/log-lines)"),
+    ("/api/log-lines", "the log panels' lines (?for=plugin&name=NAME, ?for=activity; ?lines): on the integrator's own "
+                       "page, to its login's admin alone (D23 N10 (a)); refused (403) to anyone else"),
     ("/api/plugin-stores", "a plugin's stores by data type for its page: its engines, its pick, a move's progress"),
     ("/api/plugins/manual", "a manual feed's Manual download part (?name): the files it wants and holds, its imports, the "
                             "folders looked in (plugin API 2.5; nothing is fetched)"),
