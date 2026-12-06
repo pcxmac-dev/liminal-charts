@@ -460,6 +460,7 @@ def test_C_M8_S_m7_change_and_cancel_all_go_through_gate_a_first(app):
 
 
 def test_C_M8_through_the_plug_in_change_and_cancel_all(app):
+    pytest.importorskip("plugin_integrator_ibkr")  # (not among the app's plugins extra: CI has no IBKR package)
     from plugin_integrator_ibkr.wire.codec_text import ToGateway
 
     rig = _real(app)
