@@ -1905,6 +1905,18 @@ real call site (history without DuckDB) names cli.py's line; main's failure reco
 threshold neither kept nor printed; an emitter before any Terminal prints the text. Each fails with its part undone
 (Desktop/planning/logs/2026-12-07/O17-followups/charts/undo-*.log).
 
+Review fixes (the O17 review, Desktop/planning/logs/2026-12-07/O17-followups/charts/review.md):
+
+- **M1:** three parts of `say`'s console copy had no test that failed with the part undone (the branch's tests say
+  only through `cli._log`'s emitters, already marked echoed, with no console and no stdout bridge). Three tests
+  (the reviewer's probes) now compare `say` with the emitter's own `em.warn`: a given output (ChartsApp's `print`)
+  makes the only console copy (the record marked as echoed); a `print` output in a windowless process is one record
+  (the outputs called under `echoing`); an emitter with no outputs prints nothing itself while a Terminal runs. Each
+  fails with its part undone (fix-undo-*.log beside the review). 36 tests in the file.
+- **m2:** the section header one dash shorter (120 characters, as the file's others).
+- **m1, not fixed here:** `say` keeps its own copy of the console rules of libs' `Emitter._emit`; the three tests keep
+  the two in step until libs gives the leveled calls a public `src=` (then `say` is one call again).
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

@@ -19,7 +19,7 @@ import pytest
 
 from liminal_libs import logbook, logs
 from liminal_libs.config import ConfigError, load_settings
-from liminal_libs.logbook import recent, records
+from liminal_libs.logbook import bridges, recent, records
 from liminal_libs.storage import Store
 
 from liminal_charts import cli, terminal
@@ -529,7 +529,7 @@ def test_the_page_asks_the_lines_apart_and_says_when_they_are_the_admins():
     assert "got.logAdminOnly = true" in js and "f.logAdminOnly ? LOG_ADMIN_ONLY" in js
 
 
-# -- where a said line comes from (0.2.36, O17: the T42 verify's not-blocking 1; D23 §3.1) ------------------------------
+# -- where a said line comes from (0.2.36, O17: the T42 verify's not-blocking 1; D23 §3.1) -----------------------------
 def _line_of(path: Path, text: str) -> int:
     lines = path.read_text(encoding="utf-8").splitlines()
     found = [i for i, x in enumerate(lines, 1) if text in x]
@@ -604,3 +604,50 @@ def test_an_emitter_said_to_before_any_terminal_prints_the_text(monkeypatch, cap
     logbook.terminal_end()
     terminal.say(logbook.Emitter("app-charts"), "warn", "said: no terminal yet")
     assert capsys.readouterr().out == "said: no terminal yet\n"
+
+
+# say's console copy, against the emitter's own leveled call (`em.warn`) it stands in for (O17 review M1)
+def _terminal_started(console=None):
+    return logbook.terminal_start(logbook.Identity("app-charts", "app", None, {}), console=console, bridges=False)
+
+
+def test_a_given_output_makes_the_only_console_copy_of_a_said_line(own_log):
+    """ChartsApp's frame log (libs' frame given `print`): a plain given output, the emitter not marked echoed. The
+    output makes the copy, so the record goes in marked as echoed and the log thread's console (a person's) gets none,
+    as with `em.warn`. Fails with the record's echoed mark undone (the line on the console twice)."""
+    console = io.StringIO()
+    _terminal_started(console)
+    got = []
+    em = logbook.emitter_for("app-charts", kind="app", extras=(got.append,))
+    assert em.echoed is False and em.extras
+    terminal.say(em, "warn", "said: once")
+    em.warn("leveled: once")
+    _recs(own_log)  # (flushed: the log thread has written, and echoed what it would)
+    assert got == ["said: once", "leveled: once"]
+    assert "leveled: once" not in console.getvalue()
+    assert "said: once" not in console.getvalue()
+
+
+def test_a_print_output_in_a_windowless_process_is_one_record_of_a_said_line(own_log, monkeypatch):
+    """A windowless process (its stdout the bridge's line writer) and a given `print` output: the print is the
+    emitter's echo, left out, so the line is one `warn` record, as `em.warn`'s. Fails with the outputs called outside
+    `echoing` (a second, `info`, record of the same line)."""
+    _terminal_started()
+    monkeypatch.setattr(sys, "stdout", bridges.LineWriter("stdout", None))
+    em = logbook.emitter_for("app-charts", kind="app", extras=(print,))
+    terminal.say(em, "warn", "said: one record")
+    em.warn("leveled: one record")
+    recs = [(r["level"], r["msg"]) for r in _recs(own_log) if r["msg"].endswith("one record")]
+    assert recs == [("warn", "said: one record"), ("warn", "leveled: one record")]
+
+
+def test_an_emitter_without_outputs_prints_nothing_itself_while_a_terminal_runs(own_log, capsys):
+    """While a Terminal runs, an emitter with no given output prints nothing itself (the log thread echoes to a
+    person's console), as with `em.warn`. Fails with say printing whether or not a Terminal runs (on a console the
+    line twice)."""
+    _terminal_started()
+    em = logbook.emitter_for("app-charts", kind="app")
+    terminal.say(em, "warn", "said: not printed")
+    em.warn("leveled: not printed")
+    _recs(own_log)
+    assert capsys.readouterr().out == ""
