@@ -527,3 +527,80 @@ def test_the_page_asks_the_lines_apart_and_says_when_they_are_the_admins():
     js = (Path(server.__file__).parent / "static" / "plugins.js").read_text(encoding="utf-8")
     assert "getJson(`/api/log-lines?for=plugin&name=${encodeURIComponent(name)}`)" in js
     assert "got.logAdminOnly = true" in js and "f.logAdminOnly ? LOG_ADMIN_ONLY" in js
+
+
+# -- where a said line comes from (0.2.36, O17: the T42 verify's not-blocking 1; D23 §3.1) ------------------------------
+def _line_of(path: Path, text: str) -> int:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    found = [i for i, x in enumerate(lines, 1) if text in x]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def test_a_said_line_names_its_callers_place_not_the_helpers(tmp_path, own_log, capsys):
+    """D23 §3.1: `src` is the file:line that said it, on debug and on warn and up; before 0.2.36 every line said
+    through terminal.say named terminal.py's own line. Each is still printed once, and info carries no src."""
+    log = cli._log(tmp_path / "liminal.db", "sync")
+    here = sys._getframe().f_lineno
+    terminal.say(log, "warn", "said: a warning")  # here + 1
+    try:
+        raise OSError("the disk is gone")
+    except OSError:
+        terminal.say(log, "exception", "said: failed")  # here + 5
+    terminal.say(log, "error", "said: an error", feed="massive")  # here + 6
+    terminal.say(log, "info", "said: info")
+    got = {r["msg"]: r for r in _recs(own_log)}
+    mine = Path(__file__).name
+    assert got["said: a warning"]["src"] == f"{mine}:{here + 1}"
+    assert (got["said: failed"]["level"], got["said: failed"]["src"]) == ("error", f"{mine}:{here + 5}")
+    assert "OSError: the disk is gone" in got["said: failed"]["exc"]
+    assert got["said: an error"]["src"] == f"{mine}:{here + 6}"
+    assert got["said: an error"]["fields"] == {"command": "sync", "feed": "massive"}
+    assert "src" not in got["said: info"]
+    printed = [logs.parse(x).text for x in capsys.readouterr().out.splitlines()]
+    assert printed == ["said: a warning", "said: failed", "said: an error", "said: info"]
+
+
+def test_a_line_said_in_the_charts_names_the_charts_place(db, own_log, monkeypatch):
+    """A real call site: history without DuckDB says its warning from cli.py's own line."""
+    from liminal_libs.storage import history
+
+    settings = load_settings(env={"LIMINAL_DB": str(db)}, env_file=None)
+    monkeypatch.setattr(history, "available", lambda: False)
+    assert cli.cmd_history(Namespace(action="run", feed=None, budget=1), settings) == 0
+    said = [r for r in _recs(own_log) if r["msg"].startswith("history: duckdb is not installed here")]
+    line = _line_of(Path(cli.__file__), 'terminal.say(log, "warn", "history: duckdb is not installed here')
+    assert [r["src"] for r in said] == [f"cli.py:{line}"]
+
+
+def test_mains_failure_record_names_mains_place(own_log, monkeypatch):
+    """terminal.failed's error record carries the place in main that said it (it had no src before 0.2.36)."""
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    monkeypatch.setattr(cli, "load_settings", lambda: (_ for _ in ()).throw(ConfigError("LIMINAL_DB is not a path")))
+    assert cli.main(["status"]) == 2
+    rec = [r for r in _recs(own_log) if "LIMINAL_DB is not a path" in r.get("msg", "")]
+    logbook.terminal_end()
+    line = _line_of(Path(cli.__file__), 'terminal.failed(term, f"config error: {e}")')
+    assert [r.get("src") for r in rec] == [f"cli.py:{line}"]
+
+
+def test_a_said_line_below_its_threshold_is_neither_kept_nor_printed(tmp_path, own_log, monkeypatch, capsys):
+    """As the emitter's leveled calls: below the source's threshold nothing is made, and nothing printed."""
+    log = cli._log(tmp_path / "liminal.db", "sync")
+    log("a line")  # (the Terminal started)
+    st = logbook.emitter.state()
+    monkeypatch.setattr(st, "threshold", lambda source: records.NUMBERS["error"])
+    terminal.say(log, "warn", "said: too low")
+    terminal.say(log, "error", "said: kept")
+    said = [m for _, m in _said(own_log)]
+    assert "said: too low" not in said and "said: kept" in said
+    printed = [logs.parse(x).text for x in capsys.readouterr().out.splitlines()]
+    assert "said: too low" not in printed and "said: kept" in printed
+
+
+def test_an_emitter_said_to_before_any_terminal_prints_the_text(monkeypatch, capsys):
+    """Before any frame starts the process's Terminal an emitter prints, as `print` does (liminal-libs' emitter):
+    say keeps that for an emitter with no outputs of its own."""
+    logbook.terminal_end()
+    terminal.say(logbook.Emitter("app-charts"), "warn", "said: no terminal yet")
+    assert capsys.readouterr().out == "said: no terminal yet\n"

@@ -1891,6 +1891,20 @@ amended; the checks in fix-undo.log and fix-undo-ubuntu.log beside it):
   step's word (n8, terminal.py); `?for=activity` kept for D24's log page (n4, logpanel.py); tests for the front's
   default log and the other system's old file named (n10); the pyproject floor note wrapped (n11).
 
+### A said line names its own place (0.2.36, 2026-12-07; O17, the T42 verify's not-blocking 1)
+
+D23 §3.1 gives a record `src` (file:line) on debug and on warn and up. Every line said through `terminal.say` named
+the helper's own line (`terminal.py:113`), and `terminal.failed`'s error record had none (the T42 verify's P10, both
+systems). Both now pass their caller's place through the emitter's `record(..., src=...)`: a run stopped names
+`cli.py:218`, main's configuration error the line in `main` that said it. `say` makes the emitter's console copy as
+its leveled calls did (its given outputs called with the text under `echoing`, the record marked as echoed; the text
+printed when no Terminal runs and it has no outputs; nothing below the source's threshold), `exception` keeps its
+traceback in `exc`, and info stays without `src`. No libs floor change. tests/test_terminal_panels.py (5 new, 33 in
+all): a said line names its caller's place (warn, exception, error with its fields; info none; each printed once); a
+real call site (history without DuckDB) names cli.py's line; main's failure record names main's line; below the
+threshold neither kept nor printed; an emitter before any Terminal prints the text. Each fails with its part undone
+(Desktop/planning/logs/2026-12-07/O17-followups/charts/undo-*.log).
+
 ## State (2026-10-24)
 
 Already separated: data sources behind one interface (`sources/`), coverage planning

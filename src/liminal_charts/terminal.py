@@ -26,7 +26,9 @@ error, error with its traceback); every other line stays info, as `log("text")` 
 guessed from the words)."""
 from __future__ import annotations
 
+import os
 import sys
+import traceback
 from pathlib import Path
 
 from liminal_libs import logbook, logs
@@ -102,14 +104,70 @@ def failed(log, text: str) -> None:
 
     with echoing():
         print(text, file=sys.stderr)
-    log.with_extras(echoed=True).record("error", text)
+    log.with_extras(echoed=True).record("error", text, src=_caller())
 
 
 def say(log, level: str, text: str, **fields) -> None:
     """`text` at `level` (warn, error; `exception`: error with the exception being handled, its traceback kept) when
     `log` is an emitter (liminal-libs' logbook); any other callable (print, a test's list, a caller's own log) is
-    called with the text alone, as before 0.2.35."""
-    if getattr(log, "liminal_emitter", False):
-        getattr(log, level)(text, **fields)
-    else:
+    called with the text alone, as before 0.2.35.
+
+    0.2.36 (O17, the T42 verify's not-blocking 1): the record's `src` is the caller's file:line (D23 §3.1: on debug and
+    on warn and up), not this helper's own line (every line said here named terminal.py:113 before). The record goes
+    through the emitter's `record(..., src=...)`, and the emitter's console copy is made here as its leveled calls make
+    it: its given outputs called with the text (`echoing`: the stdout bridge leaves them out), or the text printed when
+    no Terminal runs and it has none; nothing at all below the source's threshold."""
+    if not getattr(log, "liminal_emitter", False):
         log(text)
+        return
+    from liminal_libs.logbook import records
+    from liminal_libs.logbook.emitter import echoing, state
+
+    lv = records.level_of(level)  # (`exception` is error, its traceback taken below)
+    exc = None
+    if level == "exception":
+        kind, value, tb = sys.exc_info()
+        exc = "".join(traceback.format_exception(kind, value, tb)).rstrip() if kind is not None else None
+    st = state()
+    live = st is not None and not st.ended
+    try:
+        if live and records.NUMBERS[lv] < st.threshold(log.source):
+            return  # (below the threshold nothing is made, as the emitter's leveled calls do)
+    except Exception:  # noqa: BLE001 - a threshold that cannot be read: the record decides alone
+        pass
+    extras = tuple(getattr(log, "extras", ()) or ())
+    made = log.with_extras(echoed=True) if extras else log  # (its copy is made below: the log thread prints none)
+    made.record(lv, text, fields=fields or None, exc=exc, src=_caller() if lv not in _NO_SRC else None)
+    if extras:
+        with echoing():
+            for extra in extras:
+                try:
+                    extra(text)
+                except Exception:  # noqa: BLE001 - a given output that fails changes nothing
+                    pass
+    elif not live:
+        _printed(text)
+
+
+_NO_SRC = ("trace", "info")  # D23 §3.1: `src` on debug and on warn and up
+
+
+def _caller(depth: int = 2) -> str | None:
+    """The file:line of the code that called the helper calling this (`depth` 2: say's or failed's caller), in the
+    form the emitter writes as `src` (the file's name alone)."""
+    try:
+        f = sys._getframe(depth)
+        return f"{os.path.basename(f.f_code.co_filename)}:{f.f_lineno}"
+    except (ValueError, AttributeError):
+        return None
+
+
+def _printed(text: str) -> None:
+    """An emitter's copy before any Terminal runs: printed on stdout when there is one (pythonw has none)."""
+    out = sys.stdout
+    if out is None:
+        return
+    try:
+        print(text, file=out, flush=True)
+    except (OSError, ValueError, UnicodeError):
+        pass
